@@ -83,9 +83,7 @@ export default function ProofItPage() {
       if (!response.ok || !payload.url) {
         throw new Error(payload.error || 'Could not start a live PROOF.')
       }
-      const liveProofUrl = new URL(payload.url, window.location.origin)
-      liveProofUrl.searchParams.set('proactive', '1')
-      window.location.assign(liveProofUrl.toString())
+      window.location.assign(new URL(payload.url, window.location.origin).toString())
     } catch (startError) {
       console.error('Could not start live PROOF:', startError)
       setError(startError instanceof Error ? startError.message : 'Could not start a live PROOF.')
@@ -150,7 +148,7 @@ export default function ProofItPage() {
             Ask someone to <span className="text-red-500">prove it.</span>
           </h2>
           <p className="mt-2 text-xs text-white/60">Ask someone to record a live selfie or back-camera Proof for you.</p>
-          <p className="mt-1 text-[10px] text-white/45">Your private request link is valid for 24 hours.</p>
+          <p className="mt-1 text-[10px] text-white/45">They can choose a 9-second selfie or back-camera proof.</p>
           <Button
             type="button"
             onClick={() => void requestProof()}
@@ -171,12 +169,12 @@ export default function ProofItPage() {
           <div className="flex items-center gap-3">
             <div className="relative grid h-14 w-14 shrink-0 place-items-center rounded-2xl border border-red-300/45 bg-red-500/15 shadow-inner shadow-red-300/10">
               <Video className="h-6 w-6 text-rose-200" />
-              <span className="absolute -bottom-1.5 rounded-full border border-[#3b1825] bg-[#32131f] px-1.5 py-0.5 text-[9px] font-black text-white">15s</span>
+              <span className="absolute -bottom-1.5 rounded-full border border-[#3b1825] bg-[#32131f] px-1.5 py-0.5 text-[9px] font-black text-white">9s</span>
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-[9px] font-bold uppercase tracking-wider text-rose-200/80">Live camera · up to 15 seconds</p>
               <h2 className="mt-1 text-base font-extrabold leading-tight text-white sm:text-lg">Record live and send proof</h2>
-              <p className="mt-1 text-[11px] leading-relaxed text-white/65">Stop whenever you are ready, or let the timer finish.</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-white/65">Choose selfie or back cam. Record up to 9 seconds, or stop earlier.</p>
             </div>
           </div>
           <Button
@@ -186,7 +184,7 @@ export default function ProofItPage() {
             className="relative mt-4 h-12 w-full justify-start rounded-xl bg-gradient-to-r from-red-600 via-rose-500 to-rose-600 px-4 text-xs font-extrabold tracking-wide text-white shadow-[0_8px_24px_rgba(239,16,56,0.3)] hover:from-red-500 hover:via-rose-400 hover:to-rose-500"
           >
             {isStartingLiveProof ? <Spinner className="mr-2 h-4 w-4" /> : <Camera className="mr-2 h-4 w-4" />}
-            {isStartingLiveProof ? 'OPENING LIVE CAMERA…' : 'START 15s LIVE PROOF'}
+            {isStartingLiveProof ? 'OPENING LIVE CAMERA…' : 'START LIVE PROOF'}
             <ArrowLeft className="ml-auto h-4 w-4 rotate-180" />
           </Button>
         </section>

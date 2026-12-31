@@ -45,15 +45,27 @@ export default function CreateEventPage() {
   useEffect(() => {
     async function checkAuth() {
       const supabase = createClient()
-      const { data: { user }, error: authError } = await supabase.auth.getUser()
-      if (authError) {
-        console.error('Could not verify event creator:', authError)
-        setError('Could not verify your account. Please try again.')
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
+      if (!sessionError && sessionData.session?.user) {
         setIsCheckingAuth(false)
         return
       }
-      if (!user) {
+
+      const { data: refreshedSession, error: refreshError } = await supabase.auth.refreshSession()
+      if (!refreshError && refreshedSession.session?.user) {
+        setIsCheckingAuth(false)
+        return
+      }
+
+      const { data: userData, error: authError } = await supabase.auth.getUser()
+      if (authError?.name === 'AuthSessionMissingError' || (!authError && !userData.user)) {
         router.push('/admin')
+        return
+      }
+      if (authError) {
+        console.error('Could not verify event creator:', authError)
+        setError('Your session could not be verified. Sign in again.')
+        setIsCheckingAuth(false)
         return
       }
       setIsCheckingAuth(false)

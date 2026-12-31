@@ -60,10 +60,10 @@ type LobbyForm = Pick<ActiveLobby, 'title' | 'day' | 'scheduleText' | 'accessLab
 }
 
 const emptyLobbyForm: LobbyForm = {
-  title: '',
-  day: '',
-  scheduleText: '',
-  accessLabel: '',
+  title: 'GirlsHostel',
+  day: 'FRIDAYS',
+  scheduleText: '(request invite link from a friend inside)',
+  accessLabel: 'Swap. Meet. Sell\nFor FREE!',
   doorsOpenAt: '',
   doorsCloseAt: '',
   wipeAt: '',

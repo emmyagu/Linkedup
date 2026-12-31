@@ -77,15 +77,31 @@ export async function POST(request: Request) {
     return noStore({ error: 'Choose no delay or a 1-hour countdown.' }, 400)
   }
 
-  const authClient = await createServerClient()
-  const { data: { user }, error: authError } = await authClient.auth.getUser()
-  if (authError) {
-    console.error('Could not verify event creator:', authError)
-    return noStore({ error: 'Could not verify your account. Please try again.' }, 503)
-  }
-  if (!user) return noStore({ error: 'Sign in before creating an event.' }, 401)
-
   const adminClient = createAdminClient()
+  let user
+  const authClient = await createServerClient()
+  const { data: sessionData } = await authClient.auth.getSession()
+  const accessToken = sessionData.session?.access_token
+
+  if (accessToken) {
+    const { data: verifiedUser, error: authError } = await adminClient.auth.getUser(accessToken)
+    if (authError) {
+      console.error('Could not verify event creator:', authError)
+      return noStore({ error: 'Could not verify your account. Sign in again.' }, 401)
+    }
+    user = verifiedUser.user
+  } else {
+    const { data: userData, error: authError } = await authClient.auth.getUser()
+    if (authError || !userData.user) {
+      if (authError && authError.name !== 'AuthSessionMissingError') {
+        console.error('Could not verify event creator:', authError)
+      }
+      return noStore({ error: 'Sign in before creating an event.' }, 401)
+    }
+    user = userData.user
+  }
+
+  if (!user) return noStore({ error: 'Sign in before creating an event.' }, 401)
   const locations = (body.locations as string[]).map((location) => location.trim())
   const ambassadors = body.ambassadors.map((entry) => ({
     title: (entry.title as string).trim(),

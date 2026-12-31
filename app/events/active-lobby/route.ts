@@ -30,10 +30,10 @@ type InstantLink = {
 }
 
 const emptyConfiguration: LobbyConfiguration = {
-  title: '',
-  day: '',
-  scheduleText: '',
-  accessLabel: '',
+  title: 'GirlsHostel',
+  day: 'FRIDAYS',
+  scheduleText: '(request invite link from a friend inside)',
+  accessLabel: 'Swap. Meet. Sell\nFor FREE!',
   doorsOpenAt: '',
   doorsCloseAt: '',
   wipeAt: '',

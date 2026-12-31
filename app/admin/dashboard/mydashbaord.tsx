@@ -36,10 +36,10 @@ type ActiveLobby = {
 
 const emptyLobby: ActiveLobby = {
   configured: false,
-  title: "",
-  day: "",
-  scheduleText: "",
-  accessLabel: "",
+  title: "GirlsHostel",
+  day: "FRIDAYS",
+  scheduleText: "(request invite link from a friend inside)",
+  accessLabel: "Swap. Meet. Sell\nFor FREE!",
   doorsOpenAt: "",
   doorsCloseAt: "",
   wipeAt: "",
@@ -93,19 +93,30 @@ export default function MyDashboard() {
     lobby.state === "wiped" ? styles.stageButtonWiped : "",
   ].filter(Boolean).join(" ");
   const stageStateLabel = {
-    unconfigured: "SETUP REQUIRED",
+    unconfigured: "DOOR CLOSED!",
     countdown: "DOORS OPEN IN",
     open: lobby.source === "manual" ? "DOORS OPEN" : "DOORS CLOSE IN",
-    closed: "DOORS CLOSED",
+    closed: "DOOR CLOSED!",
     crown_rush: "CROWN RUSH",
-    wiped: "LOBBY RESET",
+    wiped: "DOOR CLOSED!",
   }[lobby.state];
+  const useClosedFallback = lobby.state === "wiped"
+    || lobby.state === "unconfigured"
+    || (lobby.state === "closed" && !lobby.configured);
+  const fallbackDay = useClosedFallback ? "FRIDAYS" : lobby.day;
+  const fallbackTitle = useClosedFallback ? "GirlsHostel" : lobby.title;
+  const fallbackSchedule = useClosedFallback
+    ? "(request invite link from a friend inside)"
+    : lobby.scheduleText;
+  const fallbackAccess = useClosedFallback
+    ? "Swap. Meet. Sell\nFor FREE!"
+    : lobby.accessLabel;
   const stageHint = lobby.state === "unconfigured"
-    ? "Lobby schedule not configured"
+    ? null
     : lobby.state === "closed"
-      ? "Approval / invite only"
+      ? null
       : lobby.state === "wiped"
-        ? "Lobby reset · event data preserved"
+        ? null
         : (lobby.state === "open" || lobby.state === "crown_rush") && !lobby.linkUrl
           ? "Destination link not set"
           : null;
@@ -273,8 +284,8 @@ export default function MyDashboard() {
             >
               <span className={styles.ringArc} aria-hidden="true" />
               <span className={styles.stageContent}>
-                <span className={styles.stageEyebrow}>{lobby.day || "SET EVENT DAY"}</span>
-                <strong>{lobby.title || "EVENT DETAILS COMING SOON"}</strong>
+                <span className={styles.stageEyebrow}>{fallbackDay}</span>
+                <strong>{fallbackTitle}</strong>
                 <span className={styles.stageDay}>{stageStateLabel}</span>
                 {countdownTarget !== null && (
                   <span className={styles.countdownGrid} aria-label={`${countdownDays} days, ${countdownHours} hours, ${countdownMinutes} minutes, ${countdownSeconds} seconds`}>
@@ -297,10 +308,10 @@ export default function MyDashboard() {
                   </span>
                 )}
                 <span className={styles.stageInfo}>
-                  {lobby.scheduleText || "Set the schedule in Admin Dashboard"}
+                  {fallbackSchedule}
                 </span>
                 <span className={styles.stageAudience}>
-                  {lobby.accessLabel || "Set the access label in Admin Dashboard"}
+                  {fallbackAccess}
                 </span>
                 {stageHint ? <small>{stageHint}</small> : null}
                 {lobbyLoadError ? <small role="alert">{lobbyLoadError}</small> : null}

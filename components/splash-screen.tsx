@@ -36,8 +36,8 @@ export function SplashScreen() {
           />
         </div>
         <div className="splash-screen__title" aria-hidden="true">
-          <span className="splash-screen__typed splash-screen__typed--title">SWAP CANDIES AT EVENTS</span>
-          <span className="splash-screen__typed splash-screen__typed--tagline">MAKE NEW FRIENDS</span>
+          <span className="splash-screen__typed splash-screen__typed--title">SWAP. MEET. SELL</span>
+          <span className="splash-screen__typed splash-screen__typed--tagline">LIVE and FREE</span>
         </div>
       </div>
     </div>

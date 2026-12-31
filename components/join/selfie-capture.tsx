@@ -4,13 +4,13 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
-import { Camera, ArrowLeft, RotateCcw, Check, Video, Clock3, Link2, UserRound } from 'lucide-react'
+import { Camera, ArrowLeft, RotateCcw, Check, Video, Clock3, Link2, UserRound, Square } from 'lucide-react'
 
 const RECORD_DURATION = 3 // seconds
 
 interface SelfieCaptureProps {
   variant?: 'default' | 'join' | 'peep'
-  purpose?: 'peep' | 'dump' | 'shop' | 'storefront' | 'chat'
+  purpose?: 'peep' | 'proof' | 'dump' | 'shop' | 'storefront' | 'chat'
   recordOnCameraChoice?: boolean
   username?: string
   onCapture: (blob: Blob | null, recordingMode: 'selfie' | 'back', durationSeconds: number) => void
@@ -43,8 +43,11 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
   const [isPhone, setIsPhone] = useState(false)
 
   const isCircleVariant = variant !== 'default'
+  const isProofCapture = capturePurpose === 'proof'
   const recordingDuration = capturePurpose === 'storefront'
     ? 15
+    : capturePurpose === 'proof'
+      ? 15
     : variant === 'peep' && facingMode === 'environment'
       ? 9
       : RECORD_DURATION
@@ -275,20 +278,22 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
 
   return (
     <main className={isCircleVariant
-      ? 'relative flex h-dvh min-h-dvh flex-col items-center overflow-hidden bg-zinc-950 text-white'
+      ? 'relative flex min-h-dvh flex-col items-center overflow-x-hidden overflow-y-auto bg-zinc-950 text-white'
       : 'min-h-dvh flex flex-col items-center justify-center p-4'}
     >
-      {isCircleVariant && (
+      {isCircleVariant && !isProofCapture && (
         <>
           <div className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-red-600/20 blur-3xl" />
           <div className="pointer-events-none absolute -bottom-28 -right-20 h-80 w-80 rounded-full bg-rose-500/10 blur-3xl" />
         </>
       )}
       <div className={`relative z-10 w-full ${isCircleVariant
-        ? 'flex h-full min-h-0 max-w-none flex-col gap-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-4 sm:px-8'
+        ? isProofCapture
+          ? 'mx-auto flex min-h-dvh max-w-md flex-col items-center gap-3 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[clamp(4.25rem,14vh,7.5rem)]'
+          : 'flex min-h-dvh max-w-none flex-col gap-3 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-4 sm:px-8'
         : 'max-w-md space-y-6'}`}
       >
-        {variant === 'peep' && (
+        {variant === 'peep' && !isProofCapture && (
           <Button
             variant="ghost"
             onClick={onBack}
@@ -311,6 +316,7 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
           </Button>
         )}
         {/* Header */}
+        {!isProofCapture && (
         <div className={`text-center ${isCircleVariant ? 'space-y-1.5' : 'space-y-3'}`}>
           {variant === 'peep' && (
             <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full border border-red-400/20 bg-red-500/10">
@@ -320,7 +326,9 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
             </div>
           )}
           <h1 className={`font-semibold tracking-tight ${isCircleVariant ? 'text-3xl sm:text-4xl' : 'text-2xl text-foreground'}`}>
-            {capturePurpose === 'dump'
+            {capturePurpose === 'proof'
+              ? 'Record your proof'
+              : capturePurpose === 'dump'
               ? 'Record for DUMP'
               : capturePurpose === 'shop'
                 ? 'Record for SHOP'
@@ -333,19 +341,29 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
           <p className={`text-sm ${isCircleVariant ? 'text-zinc-400' : 'text-muted-foreground'}`}>
             {username
               ? <>Introduce yourself, <span className="text-primary">{username}</span></>
+              : capturePurpose === 'proof'
+                ? 'Choose selfie or back cam. Stop whenever you are ready, or let the timer finish.'
               : capturePurpose === 'dump'
                 ? 'Choose a 3-second front-camera clip or a 9-second back-camera video.'
                 : capturePurpose === 'shop'
                   ? 'Record a 9-second video with your back camera.'
                   : capturePurpose === 'chat'
                     ? 'Choose a 3-second front-camera clip or a 9-second back-camera video to send in this chat.'
+                  : capturePurpose === 'proof'
+                    ? 'Choose a 3-second selfie or a 9-second back-camera video.'
                   : variant === 'peep'
                     ? 'Choose a 3-second selfie or a 9-second back-camera video.'
                     : 'Record a quick selfie video, then share it with anyone.'}
           </p>
           {variant === 'peep' && (
             <div className="mx-auto flex max-w-sm items-center justify-center gap-2 text-xs text-zinc-500">
-              <span className="inline-flex items-center gap-1"><Clock3 className="h-3.5 w-3.5 text-red-400" />{recordingDuration} seconds</span>
+              <span className={isProofCapture
+                ? 'inline-flex items-center gap-2 rounded-full border border-red-400/30 bg-black/30 px-3 py-1.5 font-bold uppercase tracking-[0.12em] text-rose-100'
+                : 'inline-flex items-center gap-1'}>
+                {isProofCapture && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />}
+                <Clock3 className="h-3.5 w-3.5 text-red-400" />
+                {recordingDuration}-second maximum
+              </span>
               {capturePurpose === 'peep' ? (
                 <>
                   <span aria-hidden="true">·</span>
@@ -362,18 +380,35 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
             </div>
           )}
         </div>
+        )}
 
         {/* Camera Card */}
         <Card className={isCircleVariant
-          ? 'flex min-h-0 flex-1 flex-col gap-3 border-0 bg-transparent py-0 text-white shadow-none'
+          ? isProofCapture
+            ? 'w-full flex-none flex-col gap-3 rounded-3xl border border-red-400/25 bg-[linear-gradient(145deg,rgba(28,14,22,0.94),rgba(13,13,22,0.98))] py-4 text-white shadow-[0_18px_56px_rgba(0,0,0,0.42),0_0_34px_rgba(239,16,56,0.08)]'
+            : 'flex min-h-0 flex-1 flex-col gap-3 border-0 bg-transparent py-0 text-white shadow-none'
           : 'border-border/50 bg-card/50 backdrop-blur-sm overflow-hidden'}
         >
           <CardContent className={isCircleVariant
-            ? 'flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-0'
+            ? isProofCapture
+              ? 'flex flex-none flex-col items-center justify-center gap-4 p-3 sm:p-4'
+              : 'flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-0'
             : 'p-0'}
           >
+            {isProofCapture && (
+              <div className="w-full text-center">
+                <p className="mx-auto flex w-fit items-center gap-2 rounded-full border border-red-400/30 bg-black/30 px-3 py-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-rose-100">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />
+                  15-second maximum
+                </p>
+                <h1 className="mt-2 text-xl font-bold text-white">Record your proof</h1>
+                <p className="mt-1 text-xs text-white/50">Choose selfie or back cam. Stop whenever you are ready.</p>
+              </div>
+            )}
             <div className={isCircleVariant
-              ? 'relative h-[min(92vw,58dvh,640px,calc(100dvh-22rem))] w-[min(92vw,58dvh,640px,calc(100dvh-22rem))] shrink-0 overflow-hidden rounded-full border border-emerald-500/50 bg-black shadow-[0_0_60px_rgba(0,168,132,0.12)]'
+              ? isProofCapture
+                ? 'relative h-[min(74vw,38dvh,320px)] w-[min(74vw,38dvh,320px)] shrink-0 overflow-hidden rounded-full border-[3px] border-rose-400/80 bg-black shadow-[0_0_0_5px_rgba(244,63,94,0.08),0_0_42px_rgba(239,16,56,0.16)]'
+                : 'relative h-[min(78vw,42dvh,360px)] w-[min(78vw,42dvh,360px)] shrink-0 overflow-hidden rounded-full border border-emerald-500/50 bg-black shadow-[0_0_60px_rgba(0,168,132,0.12)]'
               : 'relative aspect-square bg-black'}
             >
 {/* Live camera preview (before and during recording - single element to preserve stream) */}
@@ -407,13 +442,13 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
               {isCircleVariant && (
                 <div className="pointer-events-none absolute inset-0">
                   <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full -rotate-90" aria-hidden="true">
-                    <circle cx="50" cy="50" r="48" fill="none" stroke="rgba(0, 168, 132, 0.35)" strokeWidth="1.5" />
+                    <circle cx="50" cy="50" r="48" fill="none" stroke={isProofCapture ? 'rgba(251, 113, 133, 0.35)' : 'rgba(0, 168, 132, 0.35)'} strokeWidth="1.5" />
                     <circle
                       cx="50"
                       cy="50"
                       r="48"
                       fill="none"
-                      stroke="#00a884"
+                      stroke={isProofCapture ? '#fb7185' : '#00a884'}
                       strokeWidth="1.5"
                       strokeLinecap="round"
                       strokeDasharray="301.6"
@@ -427,8 +462,12 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
               {/* Recording countdown overlay */}
               {isRecording && (
                 <div className="absolute top-4 left-1/2 -translate-x-1/2 z-10">
-                  <div className="bg-red-600 text-white text-lg font-bold px-5 py-2 rounded-full animate-pulse">
-                    Recording... {countdown}s
+                  <div className="flex items-center gap-1.5 rounded-full border border-red-300/50 bg-black/85 px-3 py-1.5 text-white shadow-lg shadow-black/30">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-red-200">REC</span>
+                    <span className="font-mono text-[10px] font-bold tabular-nums">
+                      00:{String(countdown).padStart(2, '0')}
+                    </span>
                   </div>
                 </div>
               )}
@@ -487,13 +526,33 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
                 </div>
               )}
             </div>
+            {isCircleVariant && isRecording && (
+              <Button
+                type="button"
+                onClick={() => {
+                  if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+                    mediaRecorderRef.current.stop()
+                  }
+                }}
+                className={isProofCapture
+                  ? 'h-12 w-full max-w-sm rounded-xl border border-red-300/45 bg-red-500/15 font-semibold text-white hover:bg-red-500/25'
+                  : 'h-12 w-full max-w-sm rounded-xl border border-white/15 bg-white/[0.04] text-white'}
+              >
+                <Square className="mr-2 h-4 w-4 fill-current" />
+                Stop recording · 00:{String(countdown).padStart(2, '0')}
+              </Button>
+            )}
             {isCircleVariant && !capturedVideoUrl && !isRecording && (
               recordOnCameraChoice ? (
                 <div className="flex items-center justify-center gap-10">
                   {capturePurpose !== 'shop' && (
                     <Button
                       variant="ghost"
-                      aria-label={capturePurpose === 'chat' ? 'Record a 3-second front-camera video' : 'Record a 3-second selfie'}
+                      aria-label={capturePurpose === 'proof'
+                        ? 'Record a selfie for up to 15 seconds'
+                        : capturePurpose === 'chat'
+                          ? 'Record a 3-second front-camera video'
+                          : 'Record a 3-second selfie'}
                       className="h-auto min-w-16 flex-col gap-1.5 p-0 text-xs text-zinc-400 hover:bg-transparent hover:text-white"
                       onClick={() => recordWithCamera('user')}
                       disabled={isLoading}
@@ -509,7 +568,7 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
                   {variant !== 'join' && (
                     <Button
                       variant="ghost"
-                      aria-label="Record a 9-second back-camera video"
+                      aria-label={isProofCapture ? 'Record a back-camera video for up to 15 seconds' : 'Record a 9-second back-camera video'}
                       className="h-auto min-w-16 flex-col gap-1.5 p-0 text-xs text-zinc-400 hover:bg-transparent hover:text-white"
                       onClick={() => recordWithCamera('environment')}
                       disabled={isLoading}
@@ -562,7 +621,9 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
 
         {/* Actions */}
         {capturedVideoUrl ? (
-          <div className="space-y-3">
+          <div className={isProofCapture
+            ? 'w-full max-w-md self-center rounded-2xl border border-red-400/20 bg-[linear-gradient(145deg,rgba(28,14,22,0.94),rgba(13,13,22,0.98))] p-3 shadow-[0_18px_56px_rgba(0,0,0,0.42)]'
+            : 'space-y-3'}>
             {error && (
               <p className={`text-center text-sm ${isCircleVariant ? 'text-red-300' : 'text-destructive'}`} role="alert">{error}</p>
             )}
@@ -585,6 +646,8 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
                     ? 'Post to SHOP'
                     : capturePurpose === 'peep'
                       ? 'Publish Proof'
+                      : capturePurpose === 'proof'
+                        ? 'Publish Proof'
                       : 'Use Video'}
               </Button>
             </div>

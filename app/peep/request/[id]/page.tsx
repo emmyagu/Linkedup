@@ -37,6 +37,7 @@ export default function PeepRequestPage({ params, searchParams }: PeepRequestPag
   const [timeRemaining, setTimeRemaining] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [isSharing, setIsSharing] = useState(false)
 
   const loadRequest = useCallback(async () => {
     try {
@@ -90,33 +91,68 @@ export default function PeepRequestPage({ params, searchParams }: PeepRequestPag
   }, [id])
 
   const copyRequestLink = useCallback(async () => {
+    const responseLink = getResponseLink()
+    let copiedSuccessfully = false
+
     try {
-      await navigator.clipboard.writeText(getResponseLink())
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(responseLink)
+        copiedSuccessfully = true
+      }
+    } catch {
+      copiedSuccessfully = false
+    }
+
+    if (!copiedSuccessfully) {
+      const textarea = document.createElement('textarea')
+      textarea.value = responseLink
+      textarea.setAttribute('readonly', '')
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.select()
+      copiedSuccessfully = document.execCommand('copy')
+      document.body.removeChild(textarea)
+    }
+
+    if (copiedSuccessfully) {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2000)
       setError(null)
-    } catch {
+    } else {
       setError('Could not copy the link. Please copy it from your browser address bar.')
     }
   }, [getResponseLink])
 
   const shareRequestLink = useCallback(async () => {
-    if (!navigator.share) {
-      await copyRequestLink()
-      return
-    }
-
+    if (isSharing) return
+    setIsSharing(true)
+    setError(null)
+    const responseLink = getResponseLink()
+    const shareText = 'Please tap this link to record a live video of not more than 15 seconds for me.'
     try {
-      await navigator.share({
-        title: 'Record a Proof for me',
-        text: 'Record a 3-second selfie or a 9-second back-camera Proof for me using this link.',
-        url: getResponseLink(),
-      })
+      if (typeof navigator.share === 'function') {
+        const shareData: ShareData = {
+          title: 'Record a live Proof for me',
+          text: shareText,
+          url: responseLink,
+        }
+        if (!navigator.canShare || navigator.canShare(shareData)) {
+          await navigator.share(shareData)
+          return
+        }
+      }
+
+      const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(`${shareText}\n${responseLink}`)}`
+      window.open(whatsappUrl, '_blank', 'noopener,noreferrer')
     } catch (shareError) {
       if (shareError instanceof DOMException && shareError.name === 'AbortError') return
-      setError('Could not share the link. You can copy it instead.')
+      const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(`${shareText}\n${responseLink}`)}`
+      window.open(whatsappUrl, '_blank', 'noopener,noreferrer')
+    } finally {
+      setIsSharing(false)
     }
-  }, [copyRequestLink, getResponseLink])
+  }, [copyRequestLink, getResponseLink, isSharing])
 
   const publishResponse = useCallback(async (blob: Blob | null) => {
     if (!blob) return
@@ -144,6 +180,7 @@ export default function PeepRequestPage({ params, searchParams }: PeepRequestPag
     return (
       <SelfieCapture
         variant="peep"
+        purpose="proof"
         recordOnCameraChoice
         onCapture={publishResponse}
         onBack={() => setIsCapturing(false)}
@@ -164,7 +201,7 @@ export default function PeepRequestPage({ params, searchParams }: PeepRequestPag
           <p className="mt-1 text-sm text-zinc-400">
             {request?.status === 'completed'
               ? 'Your requested Proof is ready.'
-              : 'Choose a 3-second selfie or a 9-second back-camera video.'}
+              : 'Choose selfie or back cam. Record for up to 15 seconds.'}
           </p>
         </header>
 
@@ -193,7 +230,7 @@ export default function PeepRequestPage({ params, searchParams }: PeepRequestPag
               <div className="space-y-2">
                 <h2 className="text-xl font-semibold">Someone requested a Proof</h2>
                 <p className="text-sm leading-6 text-zinc-400">
-                  Record a 3-second selfie or a 9-second back-camera video. The recorded Proof is available for 60 minutes.
+                  Record a selfie or back-camera video for up to 15 seconds. The recorded Proof is available for 60 minutes.
                 </p>
               </div>
               <Button
@@ -215,16 +252,17 @@ export default function PeepRequestPage({ params, searchParams }: PeepRequestPag
               <div className="space-y-2">
                 <h2 className="text-xl font-semibold">Your request link is ready</h2>
                 <p className="text-sm leading-6 text-zinc-400">
-                  Share it with someone. They can record a 3-second selfie or 9-second back-camera Proof, and it will appear here when it is ready.
+                  Share this link with someone. They only need to record a live video of not more than 15 seconds. It will be attached to this link once it is recorded.
                 </p>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Button
                   className="h-12 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 text-white hover:from-emerald-500 hover:to-teal-400"
                   onClick={shareRequestLink}
+                  disabled={isSharing}
                 >
                   <Share2 className="mr-2 h-4 w-4" />
-                  Share request
+                  {isSharing ? 'Sharing…' : 'Share request'}
                 </Button>
                 <Button className="h-12 rounded-xl" variant="outline" onClick={copyRequestLink}>
                   {copied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}
