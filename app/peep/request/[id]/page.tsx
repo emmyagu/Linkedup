@@ -10,7 +10,7 @@ import { ArrowLeft, Check, Copy, Link2, Share2, Video } from 'lucide-react'
 
 type PeepRequestData =
   | { status: 'pending'; createdAt: string; expiresAt: string }
-  | { status: 'completed'; videoUrl: string; createdAt: string; expiresAt: string }
+  | { status: 'completed'; videoUrl: string; createdAt: string; expiresAt: string; requestExpiresAt: string }
 
 type PeepRequestPageProps = {
   params: Promise<{ id: string }>
@@ -79,7 +79,7 @@ export default function PeepRequestPage({ params, searchParams }: PeepRequestPag
       setTimeRemaining(remaining)
       if (remaining <= 0) {
         setRequest(null)
-        setError('This Proof request has expired.')
+        setError(request.status === 'completed' ? 'This recorded Proof has expired.' : 'This Proof request has expired.')
       }
     }, 1000)
     return () => window.clearInterval(intervalId)
@@ -193,7 +193,7 @@ export default function PeepRequestPage({ params, searchParams }: PeepRequestPag
               <div className="space-y-2">
                 <h2 className="text-xl font-semibold">Someone requested a Proof</h2>
                 <p className="text-sm leading-6 text-zinc-400">
-                  Record a 3-second selfie or a 9-second back-camera video. It will be shared through this link and available for 3 hours.
+                  Record a 3-second selfie or a 9-second back-camera video. The recorded Proof is available for 60 minutes.
                 </p>
               </div>
               <Button

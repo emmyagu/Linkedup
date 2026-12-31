@@ -22,6 +22,14 @@ type CandyRoundRow = {
 type ChatParticipant = {
   id: string
   event_id: string
+  is_approved: boolean
+  guest_state: string
+  guest_timer_started_at: string | null
+  guest_timer_paused_at: string | null
+  guest_timer_paused_seconds: number
+  created_at: string
+  stay_granted_at: string | null
+  stay_earned_at: string | null
 }
 
 type CandyChat = {
@@ -30,6 +38,8 @@ type CandyChat = {
   user1_id: string
   user2_id: string
   is_active: boolean
+  chat_kind: 'talking_stage' | 'lock_in'
+  expires_at: string | null
 }
 
 type AuthenticatedChat = {
@@ -42,6 +52,8 @@ type AuthResult = AuthenticatedChat | { response: NextResponse }
 
 type CandyGameState = {
   inventory: CandyColor[]
+  level: number
+  score: number
   reservedColors: CandyColor[]
   incomingOffer: (IncomingCandyOffer & { partnerName: string }) | null
   pendingColor: CandyColor | null
@@ -53,12 +65,33 @@ type CandyGameState = {
   hasSwappedWithPartner: boolean
   gameComplete: boolean
   partnerComplete: boolean
+  chatKind: 'talking_stage' | 'lock_in'
   canPick: boolean
   featuresUnlocked: boolean
 }
 
 type CandyRouteProps = {
   params: Promise<{ chatId: string }>
+}
+
+const GUEST_TIMER_SECONDS = 15 * 60
+
+function canUseCandyAsParticipant(participant: ChatParticipant, now = Date.now()) {
+  if (participant.is_approved && participant.guest_state === 'approved') return true
+  if (participant.guest_state !== 'guest') return false
+  if (participant.stay_granted_at || participant.stay_earned_at) return true
+
+  const startedAt = Date.parse(participant.guest_timer_started_at ?? participant.created_at)
+  const pausedSeconds = participant.guest_timer_paused_seconds ?? 0
+  const activePauseSeconds = participant.guest_timer_paused_at
+    ? Math.max(0, Math.floor((now - Date.parse(participant.guest_timer_paused_at)) / 1000))
+    : 0
+  const elapsedSeconds = Math.max(
+    0,
+    Math.floor((now - startedAt) / 1000) - pausedSeconds - activePauseSeconds,
+  )
+
+  return elapsedSeconds < GUEST_TIMER_SECONDS
 }
 
 async function authenticateChat(
@@ -106,7 +139,7 @@ async function authenticateChat(
 
   const { data: participant, error: participantError } = await adminClient
     .from('event_users')
-    .select('id, event_id, is_active')
+    .select('id, event_id, is_active, is_approved, guest_state, guest_timer_started_at, guest_timer_paused_at, guest_timer_paused_seconds, created_at, stay_granted_at, stay_earned_at')
     .eq('id', participantId)
     .eq('event_id', participantEventId)
     .maybeSingle()
@@ -118,10 +151,9 @@ async function authenticateChat(
   if (!participant || !participant.is_active) {
     return { response: NextResponse.json({ error: 'Your chat session is unavailable.' }, { status: 401 }) }
   }
-
   const { data: chat, error: chatError } = await adminClient
     .from('chats')
-    .select('id, event_id, user1_id, user2_id, is_active')
+    .select('id, event_id, user1_id, user2_id, is_active, chat_kind, expires_at')
     .eq('id', chatId)
     .maybeSingle()
 
@@ -138,7 +170,51 @@ async function authenticateChat(
     return { response: NextResponse.json({ error: 'This chat is unavailable.' }, { status: 404 }) }
   }
 
+  const { data: event, error: eventError } = await adminClient
+    .from('events')
+    .select('status, starts_at, ends_at, approval_required')
+    .eq('id', participant.event_id)
+    .maybeSingle()
+  if (eventError) {
+    console.error('Candy game event lookup failed:', eventError)
+    return { response: NextResponse.json({ error: 'Could not verify this event.' }, { status: 500 }) }
+  }
+  if (
+    !event
+    || event.status !== 'live'
+    || (event.starts_at && Date.parse(event.starts_at) > Date.now())
+    || (event.ends_at && Date.parse(event.ends_at) <= Date.now())
+  ) {
+    return { response: NextResponse.json({ error: 'CandySwap is only available during the live event.' }, { status: 403 }) }
+  }
+  if (
+    !canUseCandyAsParticipant(participant as ChatParticipant)
+    || (!event.approval_required && !participant.is_approved)
+  ) {
+    return { response: NextResponse.json({ error: 'Your Guest time ended. Get APPROVED or receive STAY to keep swapping.' }, { status: 403 }) }
+  }
+  if (chat.chat_kind === 'talking_stage' && chat.expires_at && Date.parse(chat.expires_at) <= Date.now()) {
+    return { response: NextResponse.json({ error: 'This TalkingStage has ended.' }, { status: 409 }) }
+  }
+
   const partnerId = chat.user1_id === participant.id ? chat.user2_id : chat.user1_id
+  const { data: partner, error: partnerError } = await adminClient
+    .from('event_users')
+    .select('id, event_id, is_active, is_approved, guest_state, guest_timer_started_at, guest_timer_paused_at, guest_timer_paused_seconds, created_at, stay_granted_at, stay_earned_at')
+    .eq('event_id', chat.event_id)
+    .eq('id', partnerId)
+    .maybeSingle()
+  if (partnerError) {
+    console.error('Candy game partner lookup failed:', partnerError)
+    return { response: NextResponse.json({ error: 'Could not verify the other participant.' }, { status: 500 }) }
+  }
+  if (
+    !partner?.is_active
+    || !canUseCandyAsParticipant(partner as ChatParticipant)
+    || (!event.approval_required && !partner.is_approved)
+  ) {
+    return { response: NextResponse.json({ error: 'The other participant is no longer eligible to swap.' }, { status: 403 }) }
+  }
   const { data: block, error: blockError } = await adminClient
     .from('blocked_users')
     .select('id')
@@ -182,6 +258,17 @@ async function loadCandyState(
 
   if (!partnerProgress.inventory || partnerProgress.complete === null) {
     return { state: null, error: partnerProgress.error }
+  }
+
+  const { data: participantProgress, error: participantProgressError } = await adminClient
+    .from('event_users')
+    .select('candy_level, candy_score, candy_completed_at')
+    .eq('id', participant.id)
+    .eq('event_id', chat.event_id)
+    .maybeSingle()
+  if (participantProgressError || !participantProgress) {
+    console.error('Candy level lookup failed:', participantProgressError)
+    return { state: null, error: 'Could not load your Candy points and level.' }
   }
 
   const externalOffer = progress.incomingOffers.find((offer) => offer.chatId !== chat.id)
@@ -244,6 +331,8 @@ async function loadCandyState(
   return {
     state: {
       inventory: progress.inventory,
+      level: participantProgress.candy_level,
+      score: participantProgress.candy_score,
       reservedColors: progress.reservedColors,
       incomingOffer,
       pendingColor: ownPendingColor,
@@ -255,12 +344,14 @@ async function loadCandyState(
       hasSwappedWithPartner,
       gameComplete: progress.complete,
       partnerComplete: partnerProgress.complete,
-      canPick: !progress.complete
+      chatKind: chat.chat_kind,
+      canPick: chat.chat_kind === 'talking_stage'
+        && !progress.complete
         && !partnerProgress.complete
         && !waitingForPartner
         && !hasSwappedWithPartner
         && (replyingToOffer || (!pendingElsewhere && !partnerPendingElsewhere)),
-      featuresUnlocked: progress.complete,
+      featuresUnlocked: Boolean(participantProgress.candy_completed_at),
     },
     error: null,
   }
@@ -315,6 +406,12 @@ export async function POST(request: NextRequest, { params }: CandyRouteProps) {
     }
     if (progress.complete) {
       return NextResponse.json({ error: 'Your candy game is complete.' }, { status: 409 })
+    }
+    if (auth.chat.chat_kind !== 'talking_stage') {
+      return NextResponse.json({ error: 'Candy swaps are unavailable after Lock In.' }, { status: 409 })
+    }
+    if (auth.chat.expires_at && Date.parse(auth.chat.expires_at) <= Date.now()) {
+      return NextResponse.json({ error: 'This TalkingStage has ended.' }, { status: 409 })
     }
 
     const { state: currentState, error: stateError } = await loadCandyState(

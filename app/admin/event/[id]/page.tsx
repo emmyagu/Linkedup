@@ -12,7 +12,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { 
   ArrowLeft, 
-  Play, 
   Users, 
   Clock, 
   MapPin,
@@ -24,13 +23,15 @@ import {
   Save,
   Download,
   RefreshCw,
-  Copy
+  Copy,
+  Share2,
 } from 'lucide-react'
 import Link from 'next/link'
 import { useState, useRef, useEffect, useCallback } from 'react'
 import type { Event, EventUser } from '@/lib/types'
 import { QRCodeCanvas } from 'qrcode.react'
 import Image from 'next/image'
+import { EventAdmissionPanel } from '@/components/admin/event-admission-panel'
 
 export default function EventDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   const router = useRouter()
@@ -47,8 +48,6 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
   const [editAddress, setEditAddress] = useState('')
   const [editLocations, setEditLocations] = useState<string[]>([])
   const [editNewLocation, setEditNewLocation] = useState('')
-  const [editScheduledStartAt, setEditScheduledStartAt] = useState<Date | null>(null)
-  const [editDurationHours, setEditDurationHours] = useState('6')
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [isAutoStarting, setIsAutoStarting] = useState(false)
   const [autoStartTriggered, setAutoStartTriggered] = useState(false)
@@ -85,27 +84,23 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
     setAutoStartTriggered(true)
 
     try {
+      const startResponse = await fetch('/api/events/auto-start', { method: 'POST' })
+      if (!startResponse.ok) {
+        throw new Error('The server could not start the scheduled event.')
+      }
+
       const supabase = createClient()
-      const now = new Date().toISOString()
-      const endTime = new Date(Date.now() + (event.duration_hours * 60 * 60 * 1000)).toISOString()
-      
       const { data: updatedEvent, error } = await supabase
         .from('events')
-        .update({ 
-          status: 'live', 
-          starts_at: now,
-          ends_at: endTime,
-          scheduled_start_at: null
-        })
-        .eq('id', event.id)
         .select()
+        .eq('id', event.id)
         .single()
 
       if (error) {
         console.error('Error auto-starting event:', error)
         toast({
           title: 'Error',
-          description: 'Failed to auto-start the event. Please try manually.',
+          description: 'Could not start the event automatically. Reload the page to retry.',
           variant: 'destructive'
         })
         setAutoStartTriggered(false)
@@ -114,6 +109,11 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
 
       if (updatedEvent) {
         setEvent(updatedEvent)
+        if (updatedEvent.status !== 'live') {
+          setAutoStartTriggered(false)
+          setUpcomingCountdown('Waiting for scheduled start…')
+          return
+        }
         toast({
           title: 'Event Started!',
           description: 'Live mode activated automatically.'
@@ -125,7 +125,7 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
       console.error('Auto-start error:', error)
       toast({
         title: 'Error',
-        description: 'Failed to auto-start the event. Please try manually.',
+        description: error instanceof Error ? error.message : 'Failed to auto-start the event.',
         variant: 'destructive'
       })
       setAutoStartTriggered(false)
@@ -202,8 +202,6 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
       setEvent(eventToUse)
       setEditShowName(eventToUse.show_name)
       setEditLocations(eventToUse.locations || [])
-      setEditScheduledStartAt(eventToUse.scheduled_start_at ? new Date(eventToUse.scheduled_start_at) : null)
-      setEditDurationHours(eventToUse.duration_hours.toString())
 
       const { data: usersData } = await supabase
         .from('event_users')
@@ -368,7 +366,6 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
     setIsUpdating(true)
 
     const supabase = createClient()
-    const scheduledStartIso = editScheduledStartAt ? editScheduledStartAt.toISOString() : null
 
     const { error } = await supabase
       .from('events')
@@ -376,8 +373,6 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
         show_name: editShowName.trim(),
         location: editAddress.trim() || null,
         locations: editLocations,
-        scheduled_start_at: scheduledStartIso,
-        duration_hours: parseInt(editDurationHours)
       })
       .eq('id', event.id)
 
@@ -387,8 +382,6 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
         show_name: editShowName,
         location: editAddress.trim() || null,
         locations: editLocations,
-        scheduled_start_at: scheduledStartIso,
-        duration_hours: parseInt(editDurationHours)
       })
       setIsEditing(false)
       toast({
@@ -403,56 +396,6 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
       })
     }
     setIsUpdating(false)
-  }
-
-  async function startEvent() {
-    if (!event) return
-    setIsUpdating(true)
-
-    const supabase = createClient()
-    const endTime = new Date(Date.now() + event.duration_hours * 60 * 60 * 1000).toISOString()
-    const { data, error } = await supabase
-      .from('events')
-      .update({ 
-        status: 'live', 
-        starts_at: new Date().toISOString(),
-        ends_at: endTime,
-        scheduled_start_at: null
-      })
-      .eq('id', event.id)
-      .select()
-      .single()
-
-    if (!error && data) {
-      setEvent(data)
-      toast({
-        title: 'Event Started!',
-        description: 'Event is now live.'
-      })
-    } else {
-      toast({
-        title: 'Error',
-        description: 'Failed to start event.',
-        variant: 'destructive'
-      })
-    }
-    setIsUpdating(false)
-  }
-
-  async function toggleVip(user: EventUser) {
-    const supabase = createClient()
-    const { error } = await supabase
-      .from('event_users')
-      .update({ is_vip: !user.is_vip })
-      .eq('id', user.id)
-
-    if (!error) {
-      setUsers(users.map(u => u.id === user.id ? { ...u, is_vip: !u.is_vip } : u))
-      toast({
-        title: 'Success',
-        description: `${user.username} ${!user.is_vip ? 'is now a VIP' : 'is no longer a VIP'}`
-      })
-    }
   }
 
   async function copyJoinLink() {
@@ -474,6 +417,30 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
     }
   }
 
+  async function shareJoinLink() {
+    if (!event) return
+    if (!navigator.share) {
+      await copyJoinLink()
+      return
+    }
+
+    try {
+      await navigator.share({
+        title: event.show_name,
+        text: `Join ${event.show_name}`,
+        url: joinUrl,
+      })
+    } catch (shareError) {
+      if (shareError instanceof Error && shareError.name === 'AbortError') return
+      console.error('Could not share the event link:', shareError)
+      toast({
+        title: 'Unable to share event',
+        description: 'Copy the event link and share it manually.',
+        variant: 'destructive',
+      })
+    }
+  }
+
   if (isLoading || !event) {
     return (
       <main className="min-h-dvh flex items-center justify-center">
@@ -486,16 +453,16 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
   const qrJoinUrl = `${joinUrl}${joinUrl.includes('?') ? '&' : '?'}source=qr`
 
   return (
-    <main className="min-h-dvh p-4 pb-24">
-      <div className="max-w-md mx-auto space-y-6">
+    <main className="min-h-dvh min-w-0 px-2 py-4 pb-24 min-[360px]:px-3 sm:px-6 sm:py-6 lg:px-8">
+      <div className="mx-auto w-full max-w-6xl space-y-6">
         {/* Header */}
-        <div className="flex items-center gap-4">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-4">
           <Link href="/admin/dashboard">
             <Button variant="ghost" size="icon">
               <ArrowLeft className="h-5 w-5" />
             </Button>
           </Link>
-          <div className="flex-1 space-y-1">
+          <div className="min-w-0 flex-1 space-y-1">
             {isEditing ? (
               <Input
                 value={editShowName}
@@ -505,7 +472,7 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
             ) : (
               <h1 className="text-xl font-bold text-foreground truncate">{event.show_name}</h1>
             )}
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="font-mono text-primary text-sm">{event.event_code}</span>
               <Badge variant={event.status === 'live' ? 'default' : 'secondary'}>
                 {event.status}
@@ -521,8 +488,6 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
                 setEditShowName(event.show_name)
                 setEditAddress(event.location || '')
                 setEditLocations(event.locations || [])
-                setEditScheduledStartAt(event.scheduled_start_at ? new Date(event.scheduled_start_at) : null)
-                setEditDurationHours(event.duration_hours.toString())
               }
             }}
           >
@@ -530,6 +495,8 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
           </Button>
         </div>
 
+        <div className="grid min-w-0 gap-4 sm:gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] xl:items-start">
+          <div className="min-w-0 space-y-6">
         {/* QR Code Card - only for live events */}
         {event.status === 'live' && (
           <Card className="border-border/50 bg-card/50">
@@ -542,14 +509,15 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
                 Download the Qr Code 
               </CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-col items-center gap-4">
-              <div className="bg-white p-4 rounded-xl">
+            <CardContent className="flex w-full flex-col items-center gap-4 px-3 sm:px-6">
+              <div className="max-w-full rounded-xl bg-white p-3 sm:p-4">
                 <QRCodeCanvas
                   ref={qrRef}
                   value={qrJoinUrl}
                   size={200}
                   level="H"
                   includeMargin={false}
+                  className="h-auto max-w-full"
                 />
               </div>
               <div className="flex gap-2 w-full">
@@ -581,10 +549,16 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
               onFocus={(e) => e.currentTarget.select()}
               className="bg-input"
             />
-            <Button className="w-full" variant="outline" onClick={copyJoinLink}>
-              <Copy className="mr-2 h-4 w-4" />
-              {copied ? 'Link Copied' : 'Copy Event Link'}
-            </Button>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button className="w-full" variant="outline" onClick={copyJoinLink}>
+                <Copy className="mr-2 h-4 w-4" />
+                {copied ? 'Link Copied' : 'Copy Event Link'}
+              </Button>
+              <Button className="w-full" variant="outline" onClick={() => void shareJoinLink()}>
+                <Share2 className="mr-2 h-4 w-4" />
+                Share Event
+              </Button>
+            </div>
           </CardContent>
         </Card>
 
@@ -673,29 +647,6 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
                   <p className="text-xs text-muted-foreground">Optional. Helps users filter who they see.</p>
                 </div>
 
-                <div className="space-y-2">
-                  <Label>Scheduled start time</Label>
-                  <Input
-                    type="datetime-local"
-                    value={editScheduledStartAt ? editScheduledStartAt.toISOString().slice(0, 16) : ''}
-                    onChange={(e) => setEditScheduledStartAt(e.target.value ? new Date(e.target.value) : null)}
-                    className="bg-input"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Duration (hours)</Label>
-                  <Input
-                    type="number"
-                    value={editDurationHours}
-                    onChange={(e) => setEditDurationHours(e.target.value)}
-                    min="1"
-                    max="24"
-                    className="bg-input"
-                  />
-                  <p className="text-xs text-muted-foreground">Hours (1-24)</p>
-                </div>
-
                 <Button onClick={saveEdit} className="w-full" disabled={isUpdating}>
                   {isUpdating ? <Spinner className="mr-2" /> : <Save className="mr-2 h-4 w-4" />}
                   Save Changes
@@ -717,7 +668,7 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
                         <MapPin className="h-4 w-4" />
                         Address
                       </span>
-                      <span className="text-right font-semibold text-foreground">{event.location}</span>
+                      <span className="max-w-[65%] break-words text-right font-semibold text-foreground">{event.location}</span>
                     </div>
                   )}
                   {event.locations && event.locations.length > 0 && (
@@ -726,11 +677,11 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
                         <MapPin className="h-4 w-4" />
                         Locations
                       </span>
-                      <div className="space-y-2 text-right">
+                      <div className="min-w-0 flex-1 space-y-2 text-right">
                         {event.locations.map((location, index) => (
                           <div key={`${location}-${index}`} className="flex items-start justify-end gap-1 font-semibold text-foreground">
                             <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                            <span>{location}</span>
+                            <span className="break-words">{location}</span>
                           </div>
                         ))}
                       </div>
@@ -742,7 +693,7 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
                         <CalendarDays className="h-4 w-4" />
                         Starts
                       </span>
-                      <span className="font-semibold text-foreground">
+                      <span className="break-words text-right text-sm font-semibold text-foreground">
                         {new Date(event.scheduled_start_at).toLocaleString()}
                       </span>
                     </div>
@@ -760,6 +711,10 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
           </CardContent>
         </Card>
 
+          </div>
+          <div className="min-w-0 space-y-6">
+        <EventAdmissionPanel eventId={event.id} />
+
         {/* Action Buttons */}
 <div className="space-y-3">
 {/* {event.status === 'live' && (
@@ -773,38 +728,6 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
                 SETUP HOST PROFILE
               </Button>
             )} */}
-
-            {event.status === 'upcoming' && (
-              <Button 
-                className="w-full" 
-                size="lg"
-                onClick={startEvent}
-                disabled={isUpdating}
-              >
-                {isUpdating ? (
-                  <Spinner className="mr-2" />
-                ) : (
-                  <Play className="mr-2 h-5 w-5" />
-                )}
-                Start Event Now
-              </Button>
-            )}
-
-            {event.status === 'ended' && (
-              <Button 
-                className="w-full" 
-                size="lg"
-                onClick={startEvent}
-                disabled={isUpdating}
-              >
-                {isUpdating ? (
-                  <Spinner className="mr-2" />
-                ) : (
-                  <Play className="mr-2 h-5 w-5" />
-                )}
-                Restart Event
-              </Button>
-            )}
 
             {/* Rename/Delete menu (pen icon already toggles edit; add delete here for now) */}
             <Button
@@ -882,20 +805,14 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
                       </div>
                     </div>
                     
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => toggleVip(user)}
-                      className={user.is_vip ? 'bg-yellow-500/10 border-yellow-500/30 text-yellow-500 hover:bg-yellow-500/20' : ''}
-                    >
-                      {user.is_vip ? 'Remove VIP' : 'Make VIP'}
-                    </Button>
                   </CardContent>
                 </Card>
               ))}
             </div>
           </section>
         )}
+          </div>
+        </div>
       </div>
     </main>
   )

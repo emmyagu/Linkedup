@@ -5,12 +5,13 @@ import { MessageCircle, SkipForward, Video, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { SelfieImage } from '@/components/show/user-card'
+import { SelfieCapture } from '@/components/join/selfie-capture'
 
 type SocialVideoPost = {
   id: string
-  postType: 'dump' | 'shop'
+  postType: 'storefront'
   recordingMode: 'selfie' | 'back'
-  durationSeconds: 3 | 9
+  durationSeconds: number
   createdAt: string
   videoUrl: string
   owner: {
@@ -24,7 +25,8 @@ type SocialVideoFeedProps = {
   eventId: string
   sessionToken: string
   currentUserId: string
-  postType: 'dump' | 'shop'
+  postType: 'storefront'
+  isCreator: boolean
   onTalk: (ownerId: string) => Promise<void>
   onClose: () => void
 }
@@ -33,6 +35,7 @@ export function SocialVideoFeed({
   eventId,
   sessionToken,
   currentUserId,
+  isCreator,
   postType,
   onTalk,
   onClose,
@@ -41,6 +44,8 @@ export function SocialVideoFeed({
   const [isLoading, setIsLoading] = useState(true)
   const [passingId, setPassingId] = useState<string | null>(null)
   const [talkingToId, setTalkingToId] = useState<string | null>(null)
+  const [showCapture, setShowCapture] = useState(false)
+  const [isPublishing, setIsPublishing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const loadPosts = useCallback(async () => {
@@ -55,14 +60,14 @@ export function SocialVideoFeed({
         featuresUnlocked?: boolean
         error?: string
       }
-      if (!response.ok) throw new Error(result.error || `Could not load ${postType.toUpperCase()}.`)
+      if (!response.ok) throw new Error(result.error || 'Could not load STOREFRONT.')
       if (!Array.isArray(result.posts) || result.featuresUnlocked !== true) {
-        throw new Error('The video feed returned an invalid response.')
+        throw new Error('The STOREFRONT feed returned an invalid response.')
       }
       setPosts(result.posts)
       setError(null)
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : `Could not load ${postType.toUpperCase()}.`)
+      setError(loadError instanceof Error ? loadError.message : 'Could not load STOREFRONT.')
     } finally {
       setIsLoading(false)
     }
@@ -85,10 +90,10 @@ export function SocialVideoFeed({
         body: JSON.stringify({ postId }),
       })
       const result = await response.json() as { error?: string }
-      if (!response.ok) throw new Error(result.error || 'Could not pass this video.')
+      if (!response.ok) throw new Error(result.error || 'Could not pass this STOREFRONT clip.')
       setPosts((currentPosts) => currentPosts.filter((post) => post.id !== postId))
     } catch (passError) {
-      setError(passError instanceof Error ? passError.message : 'Could not pass this video.')
+      setError(passError instanceof Error ? passError.message : 'Could not pass this STOREFRONT clip.')
     } finally {
       setPassingId(null)
     }
@@ -106,6 +111,54 @@ export function SocialVideoFeed({
     }
   }
 
+  async function publishStorefront(
+    blob: Blob | null,
+    recordingMode: 'selfie' | 'back',
+    durationSeconds: number,
+  ) {
+    if (!blob) {
+      setError('A live STOREFRONT recording is required.')
+      return
+    }
+
+    setIsPublishing(true)
+    setError(null)
+    try {
+      const formData = new FormData()
+      formData.set('file', blob, 'storefront.webm')
+      formData.set('postType', 'storefront')
+      formData.set('recordingMode', recordingMode)
+      formData.set('durationSeconds', String(durationSeconds))
+      const response = await fetch(`/api/events/${eventId}/posts`, {
+        method: 'POST',
+        headers: { 'x-event-session-token': sessionToken },
+        body: formData,
+      })
+      const payload = await response.json() as { error?: string }
+      if (!response.ok) throw new Error(payload.error || 'Could not publish STOREFRONT.')
+      setShowCapture(false)
+      await loadPosts()
+    } catch (publishError) {
+      setError(publishError instanceof Error ? publishError.message : 'Could not publish STOREFRONT.')
+    } finally {
+      setIsPublishing(false)
+    }
+  }
+
+  if (showCapture) {
+    return (
+      <SelfieCapture
+        variant="peep"
+        purpose="storefront"
+        recordOnCameraChoice
+        onCapture={publishStorefront}
+        onBack={() => setShowCapture(false)}
+        isLoading={isPublishing}
+        error={error}
+      />
+    )
+  }
+
   const activePost = posts[0]
 
   return (
@@ -114,17 +167,21 @@ export function SocialVideoFeed({
         <div className="flex items-center gap-2">
           <Video className="h-5 w-5 text-primary" />
           <div>
-            <h2 className="font-bold">{postType.toUpperCase()}</h2>
-            <p className="text-xs text-muted-foreground">
-              {postType === 'dump'
-                ? 'Random LIVE recordings from people at this event. No Uploads'
-                : 'Recorded LIVE in 9seconds. No Uploads. No price Tag. Just TALK if you want it.'}
-            </p>
+            <h2 className="font-bold">STOREFRONT</h2>
+            <p className="text-xs text-muted-foreground">One active 15-second live clip per Creator.</p>
           </div>
         </div>
-        <Button variant="ghost" size="icon" aria-label="Close feed" onClick={onClose}>
-          <X className="h-4 w-4" />
-        </Button>
+        <div className="flex items-center gap-2">
+          {isCreator && (
+            <Button type="button" size="sm" onClick={() => setShowCapture(true)} disabled={isPublishing}>
+              <Video className="mr-1.5 h-4 w-4" />
+              Record STOREFRONT
+            </Button>
+          )}
+          <Button variant="ghost" size="icon" aria-label="Close feed" onClick={onClose}>
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
       </header>
 
       {error && <p className="mb-3 text-center text-sm text-destructive" role="alert">{error}</p>}
@@ -172,7 +229,7 @@ export function SocialVideoFeed({
               disabled={passingId !== null || talkingToId !== null || activePost.owner.id === currentUserId}
             >
               <MessageCircle className="mr-2 h-4 w-4" />
-              {talkingToId === activePost.owner.id ? 'Opening...' : 'Talk'}
+              {talkingToId === activePost.owner.id ? 'Opening...' : 'Chat Up'}
             </Button>
             <Button
               variant="outline"
@@ -187,8 +244,8 @@ export function SocialVideoFeed({
       ) : (
         <div className="mx-auto flex max-w-sm flex-col items-center gap-3 py-16 text-center">
           <Video className="h-10 w-10 text-muted-foreground" />
-          <p className="font-medium">No more {postType.toUpperCase()} videos right now.</p>
-          <p className="text-sm text-muted-foreground">Come back later to see new videos from this event.</p>
+          <p className="font-medium">No active STOREFRONT clips right now.</p>
+          <p className="text-sm text-muted-foreground">Come back later to see clips published during this event.</p>
           <Button variant="outline" onClick={() => void loadPosts()}>Refresh</Button>
         </div>
       )}

@@ -5,7 +5,18 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
-import { Eye, EyeOff, ExternalLink, Lock, MapPin, RefreshCw, Save, Trash2, Zap } from 'lucide-react'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { CalendarDays, CalendarPlus, Clock3, Crown, DoorClosed, DoorOpen, Eye, EyeOff, ExternalLink, Lock, MapPin, RefreshCw, RotateCcw, Save, ShieldCheck, Trash2, Users, Zap } from 'lucide-react'
 
 type ManagedEvent = {
   id: string
@@ -21,12 +32,125 @@ type ManagedEvent = {
   created_at: string
 }
 
+type LobbyOverride = 'auto' | 'open' | 'closed' | 'crown_rush' | 'wiped'
+type LobbyState = 'unconfigured' | 'countdown' | 'open' | 'closed' | 'crown_rush' | 'wiped'
+
+type ActiveLobby = {
+  configured: boolean
+  title: string
+  day: string
+  scheduleText: string
+  accessLabel: string
+  doorsOpenAt: string
+  doorsCloseAt: string
+  wipeAt: string
+  override: LobbyOverride
+  state: LobbyState
+  linkUrl: string
+  source: 'manual' | 'instant' | 'scheduled' | null
+  countdownTargetAt: string | null
+  nextTransitionAt: string | null
+  serverNow: string
+}
+
+type LobbyForm = Pick<ActiveLobby, 'title' | 'day' | 'scheduleText' | 'accessLabel'> & {
+  doorsOpenAt: string
+  doorsCloseAt: string
+  wipeAt: string
+}
+
+const emptyLobbyForm: LobbyForm = {
+  title: '',
+  day: '',
+  scheduleText: '',
+  accessLabel: '',
+  doorsOpenAt: '',
+  doorsCloseAt: '',
+  wipeAt: '',
+}
+
+function toLocalDateTime(value: string) {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return ''
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
+function toTimestamp(value: string) {
+  const date = new Date(value)
+  if (!value || !Number.isFinite(date.getTime())) throw new Error('Choose a valid date and time for each schedule field.')
+  return date.toISOString()
+}
+
 function getEventExpiry(event: ManagedEvent): number {
   if (event.ends_at) return new Date(event.ends_at).getTime()
   const start = event.starts_at
     ? new Date(event.starts_at).getTime()
     : new Date(event.created_at).getTime()
   return start + (event.duration_hours || 15) * 60 * 60 * 1000
+}
+
+function EventActions() {
+  const [isOpen, setIsOpen] = useState(false)
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        className="h-10 rounded-xl border-fuchsia-400/25 bg-gradient-to-r from-zinc-900 via-[#17111e] to-[#1d1020] px-4 text-white shadow-[0_8px_24px_rgba(168,85,247,0.12)] transition hover:border-fuchsia-300/45 hover:bg-zinc-800 hover:text-white"
+        onClick={() => setIsOpen(true)}
+      >
+        <CalendarDays className="mr-2 h-4 w-4 text-fuchsia-300" />
+        EVENTS
+      </Button>
+
+      <Sheet open={isOpen} onOpenChange={setIsOpen}>
+        <SheetContent
+          side="bottom"
+          className="rounded-t-3xl border-white/10 bg-zinc-950 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 text-white sm:px-8"
+        >
+          <SheetHeader className="px-0 text-left">
+            <SheetTitle className="text-xl text-white">Events</SheetTitle>
+            <SheetDescription className="text-zinc-400">
+              Join an existing event or create a new one.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <Button
+              className="h-auto min-h-20 justify-start rounded-2xl bg-gradient-to-r from-red-600 to-rose-500 px-5 py-4 text-left text-white shadow-lg shadow-red-950/30 hover:from-red-500 hover:to-rose-400"
+              onClick={() => {
+                setIsOpen(false)
+                window.location.assign('/events')
+              }}
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15">
+                <Users className="h-5 w-5" />
+              </span>
+              <span className="flex flex-col items-start gap-1">
+                <span className="font-semibold">JOIN AN EVENT</span>
+                <span className="text-xs font-normal text-white/80">Find and join an event</span>
+              </span>
+            </Button>
+            <Button
+              className="h-auto min-h-20 justify-start rounded-2xl border border-emerald-400/25 bg-gradient-to-r from-emerald-700 to-teal-600 px-5 py-4 text-left text-white shadow-lg shadow-emerald-950/30 hover:from-emerald-600 hover:to-teal-500"
+              onClick={() => {
+                setIsOpen(false)
+                window.location.assign('/admin/create')
+              }}
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15">
+                <CalendarPlus className="h-5 w-5" />
+              </span>
+              <span className="flex flex-col items-start gap-1">
+                <span className="font-semibold">CREATE AN EVENT</span>
+                <span className="text-xs font-normal text-white/80">Set up your event</span>
+              </span>
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
+  )
 }
 
 export default function AdminPage() {
@@ -47,6 +171,14 @@ export default function AdminPage() {
   const [eventError, setEventError] = useState<string | null>(null)
   const [eventNotice, setEventNotice] = useState<string | null>(null)
   const [currentTime, setCurrentTime] = useState(Date.now())
+  const [lobby, setLobby] = useState<ActiveLobby | null>(null)
+  const [lobbyForm, setLobbyForm] = useState<LobbyForm>(emptyLobbyForm)
+  const [isLoadingLobby, setIsLoadingLobby] = useState(false)
+  const [isSavingLobby, setIsSavingLobby] = useState(false)
+  const [isChangingOverride, setIsChangingOverride] = useState(false)
+  const [isWipeConfirmOpen, setIsWipeConfirmOpen] = useState(false)
+  const [lobbyError, setLobbyError] = useState<string | null>(null)
+  const [lobbyNotice, setLobbyNotice] = useState<string | null>(null)
 
   useEffect(() => {
     const interval = window.setInterval(() => setCurrentTime(Date.now()), 15_000)
@@ -78,6 +210,30 @@ export default function AdminPage() {
     }
   }
 
+  async function loadLobby() {
+    setIsLoadingLobby(true)
+    setLobbyError(null)
+    try {
+      const response = await fetch('/events/active-lobby', { cache: 'no-store' })
+      const result = await response.json() as ActiveLobby & { error?: string }
+      if (!response.ok) throw new Error(result.error || 'Could not load lobby settings.')
+      setLobby(result)
+      setLobbyForm({
+        title: result.title,
+        day: result.day,
+        scheduleText: result.scheduleText,
+        accessLabel: result.accessLabel,
+        doorsOpenAt: toLocalDateTime(result.doorsOpenAt),
+        doorsCloseAt: toLocalDateTime(result.doorsCloseAt),
+        wipeAt: toLocalDateTime(result.wipeAt),
+      })
+    } catch (loadError) {
+      setLobbyError(loadError instanceof Error ? loadError.message : 'Could not load lobby settings.')
+    } finally {
+      setIsLoadingLobby(false)
+    }
+  }
+
   async function handleUnlock() {
     setError(null)
     try {
@@ -93,7 +249,7 @@ export default function AdminPage() {
       setInstantUrl(result.instantUrl || '')
       setIsUnlocked(true)
       setPasswordError(false)
-      await loadManagedEvents(password)
+      await Promise.all([loadManagedEvents(password), loadLobby()])
     } catch (unlockError) {
       setPasswordError(true)
       setError(unlockError instanceof Error ? unlockError.message : 'Could not verify admin password.')
@@ -170,7 +326,7 @@ export default function AdminPage() {
       setUrl(result.url)
       setIsSaved(true)
       setError(null)
-      setNotice('Scheduled link saved. It will only be available Sunday from 3:00 to 4:00 PM Africa/Lagos.')
+      setNotice('Lobby destination saved. Door times control when it is available.')
       window.setTimeout(() => setIsSaved(false), 2000)
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Could not save URL.')
@@ -189,7 +345,7 @@ export default function AdminPage() {
       setUrl('')
       setSavedUrl('')
       setError(null)
-      setNotice('Scheduled link cleared.')
+      setNotice('Lobby destination cleared.')
     } catch (resetError) {
       setError(resetError instanceof Error ? resetError.message : 'Could not clear URL.')
     }
@@ -213,6 +369,66 @@ export default function AdminPage() {
       setError(activationError instanceof Error ? activationError.message : 'Could not activate link.')
     } finally {
       setIsActivating(false)
+    }
+  }
+
+  async function handleSaveLobby() {
+    setIsSavingLobby(true)
+    setLobbyError(null)
+    setLobbyNotice(null)
+    try {
+      const response = await fetch('/events/active-lobby', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save',
+          password,
+          title: lobbyForm.title,
+          day: lobbyForm.day,
+          scheduleText: lobbyForm.scheduleText,
+          accessLabel: lobbyForm.accessLabel,
+          doorsOpenAt: toTimestamp(lobbyForm.doorsOpenAt),
+          doorsCloseAt: toTimestamp(lobbyForm.doorsCloseAt),
+          wipeAt: toTimestamp(lobbyForm.wipeAt),
+        }),
+      })
+      const result = await response.json() as { lobby?: ActiveLobby; error?: string }
+      if (!response.ok || !result.lobby) {
+        throw new Error(result.error || 'Could not save the lobby screen.')
+      }
+      setLobby(result.lobby)
+      setLobbyNotice('Lobby screen saved and published.')
+    } catch (saveError) {
+      setLobbyError(saveError instanceof Error ? saveError.message : 'Could not save the lobby screen.')
+    } finally {
+      setIsSavingLobby(false)
+    }
+  }
+
+  async function handleLobbyOverride(override: LobbyOverride) {
+    setIsChangingOverride(true)
+    setLobbyError(null)
+    setLobbyNotice(null)
+    try {
+      const response = await fetch('/events/active-lobby', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'override', password, override }),
+      })
+      const result = await response.json() as { lobby?: ActiveLobby; error?: string }
+      if (!response.ok || !result.lobby) {
+        throw new Error(result.error || 'Could not change the lobby state.')
+      }
+      setLobby(result.lobby)
+      setLobbyNotice(override === 'auto'
+        ? 'Lobby returned to the automatic server-time schedule.'
+        : override === 'wiped'
+          ? 'Lobby reset. Event data has been preserved.'
+          : `Lobby override applied: ${override.replace('_', ' ')}.`)
+    } catch (overrideError) {
+      setLobbyError(overrideError instanceof Error ? overrideError.message : 'Could not change the lobby state.')
+    } finally {
+      setIsChangingOverride(false)
     }
   }
 
@@ -268,6 +484,15 @@ export default function AdminPage() {
   return (
     <main className="min-h-dvh p-4 pb-24 bg-black">
       <div className={`${isUnlocked ? 'max-w-3xl' : 'max-w-md'} mx-auto space-y-6`}>
+        <header className="flex flex-col gap-4 rounded-2xl border border-zinc-800 bg-[linear-gradient(125deg,rgba(24,18,31,0.98),rgba(14,14,18,0.98))] p-4 shadow-[0_14px_40px_rgba(0,0,0,0.28)] sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="min-w-0 space-y-1">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-fuchsia-300/80">CandySwap control center</p>
+            <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">Admin Dashboard</h1>
+            <p className="text-sm text-zinc-400">Manage events and your live lobby screen.</p>
+          </div>
+          <EventActions />
+        </header>
+
         <Card className="bg-zinc-900 border-zinc-800">
           <CardContent className="p-6 space-y-5">
             <div className="flex items-start justify-between gap-4">
@@ -359,10 +584,201 @@ export default function AdminPage() {
 
         <Card className="bg-zinc-900 border-zinc-800">
           <CardContent className="p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <h2 className="text-lg font-semibold text-white">Public lobby screen</h2>
+                <p className="text-sm text-zinc-400">
+                  Edit the live landing screen. Its countdown and door state use server time.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="shrink-0 border-zinc-700 text-zinc-200"
+                onClick={() => void loadLobby()}
+                disabled={isLoadingLobby || isSavingLobby || isChangingOverride}
+                aria-label="Refresh lobby settings"
+              >
+                <RefreshCw className={`h-4 w-4 ${isLoadingLobby ? 'animate-spin' : ''}`} />
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 text-sm">
+              <ShieldCheck className="h-4 w-4 text-emerald-300" />
+              <span className="text-zinc-400">Current screen state:</span>
+              <strong className="text-white">{(lobby?.state || 'unavailable').replace('_', ' ').toUpperCase()}</strong>
+              <span className="text-xs text-zinc-500">
+                {lobby?.override === 'auto' ? 'Automatic server schedule' : 'Manual override'}
+              </span>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2 sm:col-span-2">
+                <Label htmlFor="lobby-title" className="text-zinc-300">Event title</Label>
+                <Input
+                  id="lobby-title"
+                  value={lobbyForm.title}
+                  maxLength={120}
+                  placeholder="Enter the title shown inside the ring"
+                  onChange={(event) => setLobbyForm((current) => ({ ...current, title: event.target.value }))}
+                  className="border-zinc-700 bg-zinc-800 text-white placeholder:text-zinc-500"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="lobby-day" className="text-zinc-300">Day / date label</Label>
+                <Input
+                  id="lobby-day"
+                  value={lobbyForm.day}
+                  maxLength={60}
+                  placeholder="e.g. SUNDAY, JANUARY 10"
+                  onChange={(event) => setLobbyForm((current) => ({ ...current, day: event.target.value }))}
+                  className="border-zinc-700 bg-zinc-800 text-white placeholder:text-zinc-500"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="lobby-access" className="text-zinc-300">Access label</Label>
+                <Input
+                  id="lobby-access"
+                  value={lobbyForm.accessLabel}
+                  maxLength={80}
+                  placeholder="e.g. STUDENTS ONLY"
+                  onChange={(event) => setLobbyForm((current) => ({ ...current, accessLabel: event.target.value }))}
+                  className="border-zinc-700 bg-zinc-800 text-white placeholder:text-zinc-500"
+                />
+              </div>
+              <div className="space-y-2 sm:col-span-2">
+                <Label htmlFor="lobby-schedule" className="text-zinc-300">Schedule text</Label>
+                <Input
+                  id="lobby-schedule"
+                  value={lobbyForm.scheduleText}
+                  maxLength={120}
+                  placeholder="e.g. DOORS 3PM · MAIN STAGE 4PM WAT"
+                  onChange={(event) => setLobbyForm((current) => ({ ...current, scheduleText: event.target.value }))}
+                  className="border-zinc-700 bg-zinc-800 text-white placeholder:text-zinc-500"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="lobby-doors-open" className="flex items-center gap-2 text-zinc-300">
+                  <DoorOpen className="h-4 w-4 text-emerald-300" />
+                  Doors open
+                </Label>
+                <Input
+                  id="lobby-doors-open"
+                  type="datetime-local"
+                  value={lobbyForm.doorsOpenAt}
+                  onChange={(event) => setLobbyForm((current) => ({ ...current, doorsOpenAt: event.target.value }))}
+                  className="border-zinc-700 bg-zinc-800 text-white"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="lobby-doors-close" className="flex items-center gap-2 text-zinc-300">
+                  <DoorClosed className="h-4 w-4 text-zinc-300" />
+                  Doors close
+                </Label>
+                <Input
+                  id="lobby-doors-close"
+                  type="datetime-local"
+                  value={lobbyForm.doorsCloseAt}
+                  onChange={(event) => setLobbyForm((current) => ({ ...current, doorsCloseAt: event.target.value }))}
+                  className="border-zinc-700 bg-zinc-800 text-white"
+                />
+              </div>
+              <div className="space-y-2 sm:col-span-2">
+                <Label htmlFor="lobby-wipe" className="flex items-center gap-2 text-zinc-300">
+                  <Clock3 className="h-4 w-4 text-rose-300" />
+                  Hard wipe / lobby reset time
+                </Label>
+                <Input
+                  id="lobby-wipe"
+                  type="datetime-local"
+                  value={lobbyForm.wipeAt}
+                  onChange={(event) => setLobbyForm((current) => ({ ...current, wipeAt: event.target.value }))}
+                  className="border-zinc-700 bg-zinc-800 text-white"
+                />
+              </div>
+            </div>
+
+            <p className="text-xs leading-relaxed text-zinc-500">
+              Times use this device&apos;s local timezone and are stored as absolute timestamps. The final 15 minutes before wipe show Crown Rush. A wipe resets the public lobby only; event data is preserved.
+            </p>
+
+            <Button
+              type="button"
+              onClick={() => void handleSaveLobby()}
+              disabled={isLoadingLobby || isSavingLobby || isChangingOverride}
+              className="w-full bg-white text-black hover:bg-zinc-200"
+            >
+              <Save className="mr-2 h-4 w-4" />
+              {isSavingLobby ? 'Saving screen…' : 'Save lobby screen'}
+            </Button>
+
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-zinc-300">Manual overrides</p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isChangingOverride || isSavingLobby}
+                  onClick={() => void handleLobbyOverride('open')}
+                  className="border-emerald-700 text-emerald-200 hover:bg-emerald-950"
+                >
+                  <DoorOpen className="mr-2 h-4 w-4" /> Open doors
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isChangingOverride || isSavingLobby}
+                  onClick={() => void handleLobbyOverride('closed')}
+                  className="border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+                >
+                  <DoorClosed className="mr-2 h-4 w-4" /> Close doors
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isChangingOverride || isSavingLobby}
+                  onClick={() => void handleLobbyOverride('crown_rush')}
+                  className="border-amber-700 text-amber-200 hover:bg-amber-950"
+                >
+                  <Crown className="mr-2 h-4 w-4" /> Crown Rush
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={isChangingOverride || isSavingLobby}
+                  onClick={() => setIsWipeConfirmOpen(true)}
+                >
+                  {isChangingOverride ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-2 h-4 w-4" />}
+                  Wipe / reset
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isChangingOverride || isSavingLobby}
+                  onClick={() => void handleLobbyOverride('auto')}
+                  className="col-span-2 border-zinc-700 text-zinc-300 hover:bg-zinc-800 sm:col-span-1"
+                >
+                  Automatic
+                </Button>
+              </div>
+            </div>
+
+            {lobbyError && (
+              <p className="rounded-md bg-red-400/10 p-3 text-sm text-red-300" role="alert">{lobbyError}</p>
+            )}
+            {lobbyNotice && (
+              <p className="rounded-md bg-emerald-400/10 p-3 text-sm text-emerald-300" role="status">{lobbyNotice}</p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="bg-zinc-900 border-zinc-800">
+          <CardContent className="p-6 space-y-5">
             <div className="space-y-2">
               <Label htmlFor="redirect-url" className="text-zinc-300 flex items-center gap-2">
                 <ExternalLink className="h-4 w-4" />
-                Sunday scheduled URL
+                Lobby destination URL
               </Label>
               <Input
                 id="redirect-url"
@@ -378,13 +794,13 @@ export default function AdminPage() {
                 autoFocus
               />
               <p className="text-xs text-zinc-500">
-                Saving does not activate this link. It becomes available every Sunday from 3:00 to 4:00 PM Africa/Lagos.
+                This is the link opened by the lobby during Open Doors and Crown Rush. Set door timing in the lobby screen above.
               </p>
             </div>
             <div className="flex gap-2">
               <Button onClick={handleSave} className="flex-1 bg-white text-black hover:bg-zinc-200" disabled={!url.trim()}>
                 <Save className="mr-2 h-4 w-4" />
-                {isSaved ? 'Saved!' : 'Save scheduled URL'}
+                {isSaved ? 'Saved!' : 'Save lobby destination'}
               </Button>
               {savedUrl && (
                 <Button variant="destructive" onClick={handleReset} className="flex-shrink-0" aria-label="Clear scheduled URL">
@@ -426,7 +842,7 @@ export default function AdminPage() {
                 className="bg-zinc-800 border-zinc-700 text-white placeholder:text-zinc-500"
               />
               <p className="text-xs text-zinc-500">
-                Activating makes this link available immediately for one hour. It temporarily takes priority over the scheduled link.
+                Activating temporarily opens the lobby destination now for one hour, unless the screen is manually closed or wiped.
               </p>
             </div>
             <Button
@@ -451,6 +867,40 @@ export default function AdminPage() {
           </p>
         )}
       </div>
+
+      <AlertDialog open={isWipeConfirmOpen} onOpenChange={setIsWipeConfirmOpen}>
+        <AlertDialogContent className="border border-rose-400/25 bg-[linear-gradient(145deg,#181016,#09090b_72%)] text-white shadow-[0_24px_80px_rgba(0,0,0,0.7),0_0_40px_rgba(244,63,94,0.12)] sm:max-w-md">
+          <AlertDialogHeader className="text-left">
+            <div className="mb-1 flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-400/25 bg-rose-500/10 text-rose-300">
+              <RotateCcw className="h-5 w-5" />
+            </div>
+            <AlertDialogTitle className="text-xl font-bold text-white">
+              Reset the public lobby?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-sm leading-relaxed text-zinc-300">
+              The landing screen will close and show as reset. Your event, participants, chats, points, and media will be preserved.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-xl border border-emerald-400/15 bg-emerald-400/[0.06] px-3.5 py-3 text-xs leading-relaxed text-emerald-100/80">
+            This only resets the lobby screen. Nothing from the event is deleted.
+          </div>
+          <AlertDialogFooter className="gap-2 sm:gap-2">
+            <AlertDialogCancel
+              disabled={isChangingOverride}
+              className="border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 hover:text-white"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isChangingOverride}
+              onClick={() => void handleLobbyOverride('wiped')}
+              className="bg-rose-600 text-white hover:bg-rose-500 focus-visible:ring-rose-400"
+            >
+              {isChangingOverride ? 'Resetting…' : 'Reset lobby'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   )
 }

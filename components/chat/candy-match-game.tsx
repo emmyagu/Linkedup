@@ -22,6 +22,8 @@ type IncomingCandyOffer = {
 
 type CandyGameState = {
   inventory: CandyColor[]
+  level: number
+  score: number
   reservedColors: CandyColor[]
   incomingOffer: IncomingCandyOffer | null
   pendingColor: CandyColor | null
@@ -44,6 +46,8 @@ type CandyMatchGameProps = {
   hasQrFeedAccess?: boolean
   onOpenChat: (chatId: string) => void
   onCompletionChange?: (complete: boolean) => void
+  onCreatorStatusChange?: (isCreator: boolean) => void
+  onLevelUp?: (level: number, score: number) => void
 }
 
 const CANDY_IMAGE_BY_COLOR: Record<CandyColor, string> = {
@@ -61,6 +65,8 @@ export function CandyMatchGame({
   hasQrFeedAccess = false,
   onOpenChat,
   onCompletionChange,
+  onCreatorStatusChange,
+  onLevelUp,
 }: CandyMatchGameProps) {
   const [game, setGame] = useState<CandyGameState | null>(null)
   const [countdownNow, setCountdownNow] = useState(Date.now())
@@ -88,6 +94,10 @@ export function CandyMatchGame({
     }
   }, [chatId])
 
+  const notifyLevelUp = useCallback((level: number) => {
+    notifyCandySwap(`Candy set complete! Level ${level} unlocked and +5 points earned.`)
+  }, [notifyCandySwap])
+
   const loadGame = useCallback(async () => {
     try {
       const response = await fetch(`/api/chats/${chatId}/candy`, {
@@ -97,7 +107,10 @@ export function CandyMatchGame({
       const result = await response.json() as CandyGameState & { error?: string }
       if (!response.ok) throw new Error(result.error || 'Could not load candy swaps.')
       const previousGame = previousGameRef.current
-      if (
+      if (previousGame && result.level > previousGame.level) {
+        notifyLevelUp(result.level)
+        onLevelUp?.(result.level, result.score)
+      } else if (
         result.partnerPendingColor
         && (!previousGame?.partnerPendingColor || previousGame.pendingExpiresAt !== result.pendingExpiresAt)
       ) {
@@ -113,13 +126,14 @@ export function CandyMatchGame({
       previousGameRef.current = result
       setGame(result)
       onCompletionChange?.(result.gameComplete)
+      onCreatorStatusChange?.(result.featuresUnlocked)
       setError(null)
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load candy swaps.')
     } finally {
       setIsLoading(false)
     }
-  }, [chatId, notifyCandySwap, onCompletionChange, partnerName, sessionToken])
+  }, [chatId, notifyCandySwap, notifyLevelUp, onCompletionChange, onCreatorStatusChange, onLevelUp, partnerName, sessionToken])
 
   useEffect(() => {
     void loadGame()
@@ -185,10 +199,15 @@ export function CandyMatchGame({
         }
         throw new Error(result.error || 'Could not submit your candy offer.')
       }
+      if (result.level > game.level) {
+        notifyLevelUp(result.level)
+        onLevelUp?.(result.level, result.score)
+      }
       previousGameRef.current = result
       setGame(result)
       onCompletionChange?.(result.gameComplete)
-      notifyCandySwap(result.waitingForPartner
+      onCreatorStatusChange?.(result.featuresUnlocked)
+      if (result.level === game.level) notifyCandySwap(result.waitingForPartner
         ? `You offered ${color}. ${partnerName} has 10 seconds to reply.`
         : `${partnerName} accepted your candy offer.`)
     } catch (submitError) {
@@ -215,7 +234,7 @@ export function CandyMatchGame({
   const statusText = isLoading
     ? 'Loading candy swaps...'
     : game?.gameComplete
-      ? 'All five candies match. DUMP + SHOP unlocked.'
+      ? 'Candy set complete! +5 points and a new level.'
       : game?.partnerComplete
         ? `${partnerName} completed their candy set. Choose someone else to swap with.`
         : game?.hasSwappedWithPartner
@@ -279,10 +298,15 @@ export function CandyMatchGame({
         </div>
       )}
       <section className="mb-3 rounded-xl border border-purple-500/30 bg-gradient-to-r from-purple-950/70 to-fuchsia-950/50 p-2.5">
-      <div className="mb-2 flex items-center justify-between gap-2 px-1">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
         <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-purple-200">
           <Candy className="h-4 w-4" />
           CANDY SWAP
+        </div>
+        <div className="flex items-center gap-2.5 text-[9px] font-semibold text-white/70">
+          <span>LEVEL <span className="text-fuchsia-200">{game?.level ?? '—'}</span></span>
+          <span className="h-3 w-px bg-white/15" aria-hidden="true" />
+          <span>POINTS <span className="text-amber-200">{game?.score ?? '—'}</span></span>
         </div>
       </div>
 
@@ -327,10 +351,10 @@ export function CandyMatchGame({
       </p>
       <p className="mt-1 text-center text-[10px] text-purple-200/70" aria-live="polite">
         {game?.featuresUnlocked
-          ? 'Candy crown earned. DUMP + SHOP unlocked.'
+          ? 'Creator unlocked. Complete every set for +5 points and a new level.'
           : hasQrFeedAccess
-            ? 'QR check-in unlocks DUMP + SHOP. Match all five candies to earn the crown.'
-          : 'Get all five candies the same color to unlock DUMP + SHOP'}
+            ? 'QR check-in unlocks DUMP + SHOP. Complete a matching set for +5 points and a new level.'
+          : 'Match all five candies to complete this level: +5 points, level up, and a fresh set.'}
       </p>
       {notice && <p className="mt-2 text-center text-xs text-emerald-200" role="status">{notice}</p>}
       {error && <p className="mt-2 text-center text-xs text-red-300" role="alert">{error}</p>}

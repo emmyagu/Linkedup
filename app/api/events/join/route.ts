@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient as createServerClient } from '@/lib/supabase/server'
 import { getPrivateEventUser, hashVibeKey, normalizeVibeKey } from '@/lib/server/event-identity'
+import { applyEventAdmissionLink } from '@/lib/server/event-admission'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,6 +18,7 @@ type JoinRequest = {
   location?: unknown
   joinedViaQr?: unknown
   authUserId?: unknown
+  entryToken?: unknown
 }
 
 function responseWithNoStore(body: unknown, status = 200) {
@@ -70,6 +72,7 @@ export async function POST(request: NextRequest) {
   const selfieUrl = typeof body.selfieUrl === 'string' ? body.selfieUrl.trim() : null
   const location = typeof body.location === 'string' ? body.location.trim() : ''
   const joinedViaQr = body.joinedViaQr === true
+  const entryToken = typeof body.entryToken === 'string' ? body.entryToken.trim() : ''
 
   if (!UUID_PATTERN.test(eventId)) {
     return responseWithNoStore({ error: 'This event could not be found.' }, 404)
@@ -85,6 +88,9 @@ export async function POST(request: NextRequest) {
   }
   if (location.length > 120) {
     return responseWithNoStore({ error: 'The selected location is too long.' }, 400)
+  }
+  if (entryToken.length > 64) {
+    return responseWithNoStore({ error: 'This admission link is invalid.' }, 400)
   }
 
   try {
@@ -106,7 +112,7 @@ export async function POST(request: NextRequest) {
     const adminClient = createAdminClient()
     const { data: event, error: eventError } = await adminClient
       .from('events')
-      .select('id, status')
+      .select('id, status, starts_at, ends_at, approval_required')
       .eq('id', eventId)
       .maybeSingle()
 
@@ -114,8 +120,25 @@ export async function POST(request: NextRequest) {
       console.error('Could not load event for join:', eventError)
       return responseWithNoStore({ error: 'Could not check this event. Please try again.' }, 503)
     }
-    if (!event || event.status !== 'live') {
+    if (
+      !event
+      || event.status !== 'live'
+      || (event.starts_at && Date.parse(event.starts_at) > Date.now())
+      || (event.ends_at && Date.parse(event.ends_at) <= Date.now())
+    ) {
       return responseWithNoStore({ error: 'This event is not currently accepting new profiles.' }, 409)
+    }
+    if (event.approval_required && !selfieUrl) {
+      return responseWithNoStore({ error: 'Record your 3-second live face video before entering CampusConnect.' }, 400)
+    }
+    if (event.approval_required && !entryToken) {
+      const eventStartedAt = event.starts_at ? Date.parse(event.starts_at) : Number.NaN
+      const openDoorEndsAt = eventStartedAt + 15 * 60 * 1000
+      if (!Number.isFinite(eventStartedAt) || Date.now() >= openDoorEndsAt) {
+        return responseWithNoStore({
+          error: 'Open entry has ended. Join through an active Ambassador or Campus Spot approval flow.',
+        }, 409)
+      }
     }
 
     if (authUser) {
@@ -129,7 +152,19 @@ export async function POST(request: NextRequest) {
         console.error('Could not restore the signed-in event profile:', error)
         return responseWithNoStore({ error: 'Could not load your existing event profile.' }, 503)
       }
-      if (user) return responseWithNoStore({ user })
+      if (user) {
+        if (entryToken) {
+          const admission = await applyEventAdmissionLink(adminClient, eventId, user.id, entryToken)
+          if (admission.error) return responseWithNoStore({ error: admission.error }, admission.status)
+          const { user: admittedUser, error: admittedUserError } = await getPrivateEventUser(adminClient, eventId, user.id)
+          if (admittedUserError || !admittedUser) {
+            console.error('Could not reload signed-in user after admission:', admittedUserError)
+            return responseWithNoStore({ error: 'Could not load your admitted event profile.' }, 503)
+          }
+          return responseWithNoStore({ user: admittedUser })
+        }
+        return responseWithNoStore({ user })
+      }
     }
 
     const { data: existingKey, error: keyError } = await adminClient
@@ -180,6 +215,10 @@ export async function POST(request: NextRequest) {
         is_active: true,
         auth_user_id: authUser?.id ?? null,
         location: location || null,
+        event_role: 'guest',
+        is_approved: !event.approval_required,
+        guest_state: event.approval_required ? 'guest' : 'approved',
+        guest_timer_started_at: event.approval_required ? new Date().toISOString() : null,
       })
       .select('id')
       .single()
@@ -192,7 +231,19 @@ export async function POST(request: NextRequest) {
           authUser.id,
           joinedViaQr,
         )
-        if (!restoreError && user) return responseWithNoStore({ user })
+        if (!restoreError && user) {
+          if (entryToken) {
+            const admission = await applyEventAdmissionLink(adminClient, eventId, user.id, entryToken)
+            if (admission.error) return responseWithNoStore({ error: admission.error }, admission.status)
+            const { user: admittedUser, error: admittedUserError } = await getPrivateEventUser(adminClient, eventId, user.id)
+            if (admittedUserError || !admittedUser) {
+              console.error('Could not reload signed-in user after admission:', admittedUserError)
+              return responseWithNoStore({ error: 'Could not load your admitted event profile.' }, 503)
+            }
+            return responseWithNoStore({ user: admittedUser })
+          }
+          return responseWithNoStore({ user })
+        }
       }
 
       if (insertError.code === '23505') {
@@ -203,6 +254,19 @@ export async function POST(request: NextRequest) {
 
       console.error('Could not create event profile:', insertError)
       return responseWithNoStore({ error: 'Could not create your event profile. Please try again.' }, 500)
+    }
+
+    if (entryToken) {
+      const admission = await applyEventAdmissionLink(adminClient, eventId, insertedUser.id, entryToken)
+      if (admission.error) {
+        const { error: cleanupError } = await adminClient
+          .from('event_users')
+          .delete()
+          .eq('id', insertedUser.id)
+          .eq('event_id', eventId)
+        if (cleanupError) console.error('Could not remove user after failed admission:', cleanupError)
+        return responseWithNoStore({ error: admission.error }, admission.status)
+      }
     }
 
     const { user, error: credentialError } = await getPrivateEventUser(adminClient, eventId, insertedUser.id)

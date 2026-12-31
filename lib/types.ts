@@ -6,6 +6,8 @@ export interface Event {
   location: string | null
   locations: string[] | null
   duration_hours: number
+  countdown_delay_hours?: number
+  approval_required?: boolean
   status: 'upcoming' | 'live' | 'ended' | 'archived'
   host_id: string | null
   starts_at: string | null
@@ -32,6 +34,22 @@ export interface EventUser {
   created_at: string
   joined_via_qr?: boolean
   candy_completed_at?: string | null
+  event_role?: 'guest' | 'ambassador'
+  is_approved?: boolean
+  approved_at?: string | null
+  approval_method?: 'ambassador_chat' | 'spot_qr' | null
+  approved_by_event_user_id?: string | null
+  guest_state?: 'guest' | 'approved' | 'waiting_room'
+  guest_timer_started_at?: string | null
+  guest_timer_paused_at?: string | null
+  guest_timer_paused_seconds?: number
+  candy_level?: number
+  candy_score?: number
+  stay_gifts_remaining?: number
+  stay_granted_by_event_user_id?: string | null
+  stay_granted_at?: string | null
+  stay_locked_at?: string | null
+  stay_earned_at?: string | null
 }
 
 export interface Chat {
@@ -41,6 +59,10 @@ export interface Chat {
   user2_id: string
   is_active: boolean
   created_at: string
+  chat_kind?: 'talking_stage' | 'lock_in'
+  expires_at?: string | null
+  timer_paused_at?: string | null
+  timer_paused_seconds?: number
 }
 
 export interface Message {

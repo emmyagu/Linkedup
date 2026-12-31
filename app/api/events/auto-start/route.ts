@@ -1,35 +1,12 @@
-import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export async function POST() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+  const supabase = createAdminClient()
+  const nowDate = new Date()
+  const now = nowDate.toISOString()
+  const legacyFallbackTime = new Date(nowDate.getTime() - 15 * 60 * 60 * 1000).toISOString()
 
-  // Quick debug: verify env is loaded into the Next server process.
-  // Remove later.
-  console.log('[auto-start] has NEXT_PUBLIC_SUPABASE_URL', Boolean(supabaseUrl))
-  console.log('[auto-start] has SUPABASE_SERVICE_ROLE_KEY', Boolean(supabaseServiceKey))
-
-
-  // NOTE: if this route fails on Render/Vercel, it will surface as a 500 in the browser.
-  // Your current local call is returning: {"error":"Invalid API key"}.
-  // That typically means SUPABASE_SERVICE_ROLE_KEY is missing/incorrect in env.
-
-  // The most common cause is missing/incorrect SUPABASE_SERVICE_ROLE_KEY in env.
-
-
-  if (!supabaseServiceKey) {
-    return NextResponse.json({ started: 0, ended: 0, notice: 'Service role key not configured - auto-start disabled' })
-  }
-
-  const supabase = createClient(supabaseUrl, supabaseServiceKey, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  })
-
-  const now = new Date().toISOString()
-  const fifteenHoursAgo = new Date(Date.now() - 15 * 60 * 60 * 1000).toISOString()
-
-  // Auto-end any live events whose end time has passed (with ends_at set)
   const { data: endedData1, error: endError1 } = await supabase
     .from('events')
     .update({ status: 'ended' })
@@ -38,56 +15,132 @@ export async function POST() {
     .select('id')
 
   if (endError1) {
-    return NextResponse.json({ error: endError1.message }, { status: 500 })
+    console.error('Could not end expired events:', endError1)
+    return NextResponse.json({ error: 'Could not update expired events.' }, { status: 500 })
   }
 
-  // Auto-end live events with null ends_at that started more than 15 hours ago
   const { data: endedData2, error: endError2 } = await supabase
     .from('events')
     .update({ status: 'ended', ends_at: now })
     .eq('status', 'live')
     .is('ends_at', null)
     .not('starts_at', 'is', null)
-    .lt('starts_at', fifteenHoursAgo)
+    .lt('starts_at', legacyFallbackTime)
     .select('id')
 
   if (endError2) {
-    return NextResponse.json({ error: endError2.message }, { status: 500 })
+    console.error('Could not end legacy events:', endError2)
+    return NextResponse.json({ error: 'Could not update expired events.' }, { status: 500 })
   }
 
-  // Auto-end live events with both ends_at and starts_at null that were created more than 15 hours ago
   const { data: endedData3, error: endError3 } = await supabase
     .from('events')
     .update({ status: 'ended', ends_at: now })
     .eq('status', 'live')
     .is('ends_at', null)
     .is('starts_at', null)
-    .lt('created_at', fifteenHoursAgo)
+    .lt('created_at', legacyFallbackTime)
     .select('id')
 
   if (endError3) {
-    return NextResponse.json({ error: endError3.message }, { status: 500 })
+    console.error('Could not end legacy events without start times:', endError3)
+    return NextResponse.json({ error: 'Could not update expired events.' }, { status: 500 })
   }
 
-  // Auto-start any upcoming events whose scheduled time has passed
-  const { data: startedData, error: startError } = await supabase
+  const { data: endedEvents, error: endedEventsError } = await supabase
     .from('events')
-    .update({
-      status: 'live',
-      starts_at: now,
-      ends_at: new Date(Date.now() + 15 * 60 * 60 * 1000).toISOString()
-    })
-    .eq('status', 'upcoming')
-    .lte('scheduled_start_at', now)
     .select('id')
-
-  if (startError) {
-    return NextResponse.json({ error: startError.message }, { status: 500 })
+    .eq('status', 'ended')
+    .limit(1000)
+  if (endedEventsError) {
+    console.error('Could not load ended events for MOOD cleanup:', endedEventsError)
+    return NextResponse.json({ error: 'Could not clean up expired MOODs.' }, { status: 500 })
   }
 
-  return NextResponse.json({ 
-    started: startedData?.length || 0, 
-    ended: (endedData1?.length || 0) + (endedData2?.length || 0) + (endedData3?.length || 0) 
+  const endedEventIds = (endedEvents ?? []).map((endedEvent) => endedEvent.id)
+  if (endedEventIds.length) {
+    const { data: expiredMoods, error: expiredMoodsError } = await supabase
+      .from('event_moods')
+      .select('id, storage_path')
+      .in('event_id', endedEventIds)
+    if (expiredMoodsError) {
+      console.error('Could not load expired MOODs:', expiredMoodsError)
+      return NextResponse.json({ error: 'Could not clean up expired MOODs.' }, { status: 500 })
+    }
+
+    const expiredMoodRows = expiredMoods ?? []
+    for (let offset = 0; offset < expiredMoodRows.length; offset += 100) {
+      const batch = expiredMoodRows.slice(offset, offset + 100)
+      const { error: audioCleanupError } = await supabase.storage
+        .from('event-mood-audio')
+        .remove(batch.map((mood) => mood.storage_path))
+      if (audioCleanupError) {
+        console.error('Could not delete expired MOOD audio:', audioCleanupError)
+        return NextResponse.json({ error: 'Could not delete expired MOOD audio.' }, { status: 500 })
+      }
+
+      const { error: moodDeleteError } = await supabase
+        .from('event_moods')
+        .delete()
+        .in('id', batch.map((mood) => mood.id))
+      if (moodDeleteError) {
+        console.error('Could not delete expired MOOD records:', moodDeleteError)
+        return NextResponse.json({ error: 'Could not delete expired MOOD records.' }, { status: 500 })
+      }
+    }
+  }
+
+  const { data: dueEvents, error: dueError } = await supabase
+    .from('events')
+    .select('id, duration_hours, scheduled_start_at')
+    .eq('status', 'upcoming')
+    .not('scheduled_start_at', 'is', null)
+    .lte('scheduled_start_at', now)
+    .gt('ends_at', now)
+
+  if (dueError) {
+    console.error('Could not load scheduled events:', dueError)
+    return NextResponse.json({ error: 'Could not start scheduled events.' }, { status: 500 })
+  }
+
+  let started = 0
+  for (const dueEvent of dueEvents ?? []) {
+    const durationHours = Number(dueEvent.duration_hours)
+    const scheduledStartAt = dueEvent.scheduled_start_at
+      ? new Date(dueEvent.scheduled_start_at)
+      : null
+    if (
+      !Number.isFinite(durationHours)
+      || durationHours <= 0
+      || !scheduledStartAt
+      || Number.isNaN(scheduledStartAt.getTime())
+    ) {
+      console.error('Scheduled event has an invalid duration:', dueEvent.id)
+      return NextResponse.json({ error: 'A scheduled event has an invalid duration.' }, { status: 500 })
+    }
+
+    const { data: startedEvent, error: startError } = await supabase
+      .from('events')
+      .update({
+        status: 'live',
+        starts_at: scheduledStartAt.toISOString(),
+        ends_at: new Date(scheduledStartAt.getTime() + durationHours * 60 * 60 * 1000).toISOString(),
+        scheduled_start_at: null,
+      })
+      .eq('id', dueEvent.id)
+      .eq('status', 'upcoming')
+      .select('id')
+      .maybeSingle()
+
+    if (startError) {
+      console.error('Could not start scheduled event:', { eventId: dueEvent.id, error: startError })
+      return NextResponse.json({ error: 'Could not start scheduled events.' }, { status: 500 })
+    }
+    if (startedEvent) started += 1
+  }
+
+  return NextResponse.json({
+    started,
+    ended: (endedData1?.length || 0) + (endedData2?.length || 0) + (endedData3?.length || 0),
   })
 }
-

@@ -11,7 +11,6 @@ function normalizeServiceRoleKey(key?: string): string {
 
 /**
  * Clean up all storage files and database records for a given event.
- * This frees up storage space by deleting all selfie/avatar videos.
  */
 export async function cleanupEventStorage(eventId: string): Promise<{ ok: boolean; deletedFiles: number; error?: string }> {
   const supabaseUrl = sanitizeSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL)
@@ -53,6 +52,32 @@ export async function cleanupEventStorage(eventId: string): Promise<{ ok: boolea
       } else {
         deletedFiles = fileList.length
         console.log(`Deleted ${deletedFiles} selfie file(s) for event ${eventId}`)
+      }
+    }
+
+    const [{ data: moodRows, error: moodsError }, { data: storeRows, error: storeError }] = await Promise.all([
+      supabase.from('event_moods').select('storage_path').eq('event_id', eventId),
+      supabase.from('event_store_items').select('storage_path').eq('event_id', eventId),
+    ])
+
+    if (moodsError || storeError) {
+      const error = moodsError ?? storeError
+      console.error('Could not load event MOOD or STORE files:', error)
+      return { ok: false, deletedFiles, error: 'Could not load event media records' }
+    }
+
+    for (const [bucket, paths] of [
+      ['event-mood-audio', (moodRows ?? []).map((row) => row.storage_path)],
+      ['event-store-items', (storeRows ?? []).map((row) => row.storage_path)],
+    ] as const) {
+      for (let offset = 0; offset < paths.length; offset += 100) {
+        const batch = paths.slice(offset, offset + 100)
+        const { error: removeError } = await supabase.storage.from(bucket).remove(batch)
+        if (removeError) {
+          console.error(`Could not clean event files from ${bucket}:`, removeError)
+          return { ok: false, deletedFiles, error: 'Could not remove event media files' }
+        }
+        deletedFiles += batch.length
       }
     }
 

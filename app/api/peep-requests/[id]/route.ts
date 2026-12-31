@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 const MAX_VIDEO_BYTES = 2 * 1024 * 1024
-const PEEP_LIFETIME_MS = 3 * 60 * 60 * 1000
+const PEEP_LIFETIME_MS = 60 * 60 * 1000
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 type PeepRequestRouteProps = {
@@ -58,7 +58,7 @@ export async function GET(_request: Request, { params }: PeepRequestRouteProps) 
       return NextResponse.json({ error: 'Could not load this Proof.' }, { status: 500 })
     }
     if (!peep || new Date(peep.expires_at).getTime() <= now) {
-      return NextResponse.json({ error: 'This Proof has expired.' }, { status: 410 })
+      return NextResponse.json({ error: 'This recorded Proof has expired.' }, { status: 410 })
     }
 
     const expiresIn = Math.max(1, Math.floor((new Date(peep.expires_at).getTime() - now) / 1000))
@@ -76,6 +76,7 @@ export async function GET(_request: Request, { params }: PeepRequestRouteProps) 
       videoUrl: signedVideo.signedUrl,
       createdAt: peep.created_at,
       expiresAt: peep.expires_at,
+      requestExpiresAt: peepRequest.expires_at,
     }, {
       headers: { 'Cache-Control': 'private, no-store, max-age=0' },
     })
@@ -166,7 +167,7 @@ export async function POST(request: NextRequest, { params }: PeepRequestRoutePro
 
     const { data: updatedRequest, error: updateError } = await adminClient
       .from('peep_requests')
-      .update({ peep_id: peepId, expires_at: expiresAt })
+      .update({ peep_id: peepId })
       .eq('id', id)
       .is('peep_id', null)
       .gt('expires_at', nowIso)

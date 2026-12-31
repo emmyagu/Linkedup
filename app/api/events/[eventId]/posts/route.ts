@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { getCandyInventoryProgress } from '@/lib/server/candy-match-progress'
+import { canEventParticipantStay } from '@/lib/server/event-admission'
 
 export const dynamic = 'force-dynamic'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const MAX_VIDEO_BYTES = 2 * 1024 * 1024
+const MAX_VIDEO_BYTES = 4 * 1024 * 1024
 const BUCKET_NAME = 'event-video-posts'
 
 type EventParticipant = {
@@ -15,7 +15,15 @@ type EventParticipant = {
   username: string
   selfie_url: string | null
   is_active: boolean
-  joined_via_qr: boolean
+  is_approved: boolean
+  guest_state: string
+  guest_timer_started_at: string | null
+  guest_timer_paused_at: string | null
+  guest_timer_paused_seconds: number
+  created_at: string
+  stay_granted_at: string | null
+  stay_earned_at: string | null
+  candy_completed_at: string | null
 }
 
 type EventContext = {
@@ -75,7 +83,7 @@ async function authenticateEventParticipant(
 
   const { data: participant, error: participantError } = await adminClient
     .from('event_users')
-    .select('id, event_id, username, selfie_url, is_active, joined_via_qr')
+    .select('id, event_id, username, selfie_url, is_active, is_approved, guest_state, guest_timer_started_at, guest_timer_paused_at, guest_timer_paused_seconds, created_at, stay_granted_at, stay_earned_at, candy_completed_at')
     .eq('id', participantId)
     .eq('event_id', eventId)
     .maybeSingle()
@@ -86,6 +94,9 @@ async function authenticateEventParticipant(
   }
   if (!participant || !participant.is_active) {
     return { response: NextResponse.json({ error: 'You are not a participant in this event.' }, { status: 403 }) }
+  }
+  if (!canEventParticipantStay(participant)) {
+    return { response: NextResponse.json({ error: 'Your Guest time ended. Get APPROVED or receive STAY to remain in the event.' }, { status: 403 }) }
   }
 
   const { data: event, error: eventError } = await adminClient
@@ -113,17 +124,6 @@ async function authenticateEventParticipant(
   return { adminClient, participant: participant as EventParticipant, eventExpiresAt }
 }
 
-async function getFeatureAccess(
-  adminClient: ReturnType<typeof createAdminClient>,
-  participant: Pick<EventParticipant, 'id' | 'joined_via_qr'>,
-) {
-  if (participant.joined_via_qr) return { available: true, error: null }
-
-  const { complete, error } = await getCandyInventoryProgress(adminClient, participant.id)
-  if (complete === null) return { available: null, error }
-  return { available: complete, error: null }
-}
-
 export async function GET(request: NextRequest, { params }: EventPostsRouteProps) {
   try {
     const { eventId } = await params
@@ -131,22 +131,8 @@ export async function GET(request: NextRequest, { params }: EventPostsRouteProps
     if ('response' in auth) return auth.response
 
     const postType = request.nextUrl.searchParams.get('type')
-    if (postType !== 'dump' && postType !== 'shop') {
-      return NextResponse.json({ error: 'Choose DUMP or SHOP.' }, { status: 400 })
-    }
-
-    const { available, error: progressError } = await getFeatureAccess(
-      auth.adminClient,
-      auth.participant,
-    )
-    if (available === null) {
-      return NextResponse.json({ error: progressError }, { status: 500 })
-    }
-    if (!available) {
-      return NextResponse.json({
-        error: 'Get all five candies the same color to unlock DUMP and SHOP.',
-        featuresUnlocked: false,
-      }, { status: 403 })
+    if (postType !== 'storefront') {
+      return NextResponse.json({ error: 'Choose STOREFRONT.' }, { status: 400 })
     }
 
     const { data: blockedRelations, error: blockError } = await auth.adminClient
@@ -245,7 +231,7 @@ export async function GET(request: NextRequest, { params }: EventPostsRouteProps
       })
     }
 
-    return NextResponse.json({ posts, featuresUnlocked: available }, {
+    return NextResponse.json({ posts, featuresUnlocked: true }, {
       headers: { 'Cache-Control': 'private, no-store, max-age=0' },
     })
   } catch (error) {
@@ -260,23 +246,16 @@ export async function POST(request: NextRequest, { params }: EventPostsRouteProp
     const auth = await authenticateEventParticipant(request, eventId)
     if ('response' in auth) return auth.response
 
-    const { available, error: progressError } = await getFeatureAccess(
-      auth.adminClient,
-      auth.participant,
-    )
-    if (available === null) {
-      return NextResponse.json({ error: progressError }, { status: 500 })
-    }
-    if (!available) {
+    if (!auth.participant.candy_completed_at) {
       return NextResponse.json({
-        error: 'Get all five candies the same color to unlock DUMP and SHOP.',
+        error: 'Complete your Candy set to become a Creator before publishing STOREFRONT.',
         featuresUnlocked: false,
       }, { status: 403 })
     }
 
     const contentLength = Number(request.headers.get('content-length'))
     if (Number.isFinite(contentLength) && contentLength > MAX_VIDEO_BYTES + 1024 * 1024) {
-      return NextResponse.json({ error: 'Video is too large. Maximum size is 2 MB.' }, { status: 413 })
+      return NextResponse.json({ error: 'Video is too large. Maximum size is 4 MB.' }, { status: 413 })
     }
 
     let formData: FormData
@@ -294,18 +273,14 @@ export async function POST(request: NextRequest, { params }: EventPostsRouteProp
       return NextResponse.json({ error: 'A recorded video is required.' }, { status: 400 })
     }
     if (file.size > MAX_VIDEO_BYTES) {
-      return NextResponse.json({ error: 'Video is too large. Maximum size is 2 MB.' }, { status: 413 })
+      return NextResponse.json({ error: 'Video is too large. Maximum size is 4 MB.' }, { status: 413 })
     }
-    if (postType !== 'dump' && postType !== 'shop') {
-      return NextResponse.json({ error: 'Choose DUMP or SHOP.' }, { status: 400 })
+    if (postType !== 'storefront') {
+      return NextResponse.json({ error: 'Choose STOREFRONT.' }, { status: 400 })
     }
     if (
       (recordingMode !== 'selfie' && recordingMode !== 'back')
-      || (postType === 'shop' && (recordingMode !== 'back' || durationSeconds !== 9))
-      || (postType === 'dump' && (
-        (recordingMode === 'selfie' && durationSeconds !== 3)
-        || (recordingMode === 'back' && durationSeconds !== 9)
-      ))
+      || durationSeconds !== 15
     ) {
       return NextResponse.json({ error: 'This recording option is not available for that feed.' }, { status: 400 })
     }
@@ -318,6 +293,24 @@ export async function POST(request: NextRequest, { params }: EventPostsRouteProp
         : null
     if (!normalizedContentType) {
       return NextResponse.json({ error: 'Use a WebM or MP4 video.' }, { status: 415 })
+    }
+
+    const { data: existingPost, error: existingPostError } = await auth.adminClient
+      .from('event_video_posts')
+      .select('id, storage_path, created_at')
+      .eq('event_id', eventId)
+      .eq('owner_id', auth.participant.id)
+      .eq('post_type', 'storefront')
+      .maybeSingle()
+
+    if (existingPostError) {
+      console.error('Could not load the current STOREFRONT clip:', existingPostError)
+      return NextResponse.json({ error: 'Could not replace your STOREFRONT clip.' }, { status: 500 })
+    }
+    if (existingPost && Date.now() - Date.parse(existingPost.created_at) < 10 * 60 * 1000) {
+      return NextResponse.json({
+        error: 'Wait 10 minutes before replacing your STOREFRONT clip again.',
+      }, { status: 429 })
     }
 
     const id = randomUUID()
@@ -335,24 +328,45 @@ export async function POST(request: NextRequest, { params }: EventPostsRouteProp
       return NextResponse.json({ error: 'Could not save your video.' }, { status: 500 })
     }
 
-    const { error: insertError } = await auth.adminClient.from('event_video_posts').insert({
-      id,
-      event_id: eventId,
-      owner_id: auth.participant.id,
-      post_type: postType,
-      recording_mode: recordingMode,
-      duration_seconds: durationSeconds,
-      storage_path: storagePath,
-    })
+    const recordResult = existingPost
+      ? await auth.adminClient
+        .from('event_video_posts')
+        .update({
+          recording_mode: recordingMode,
+          duration_seconds: durationSeconds,
+          storage_path: storagePath,
+          created_at: new Date().toISOString(),
+        })
+        .eq('id', existingPost.id)
+        .eq('event_id', eventId)
+      : await auth.adminClient.from('event_video_posts').insert({
+        id,
+        event_id: eventId,
+        owner_id: auth.participant.id,
+        post_type: postType,
+        recording_mode: recordingMode,
+        duration_seconds: durationSeconds,
+        storage_path: storagePath,
+      })
 
-    if (insertError) {
+    if (recordResult.error) {
       const { error: cleanupError } = await auth.adminClient.storage.from(BUCKET_NAME).remove([storagePath])
       if (cleanupError) console.error('Failed to clean up an unlisted event video:', cleanupError)
-      console.error('Event video post record creation failed:', insertError)
-      return NextResponse.json({ error: 'Could not publish your video.' }, { status: 500 })
+      console.error('Event video post record update failed:', recordResult.error)
+      return NextResponse.json({ error: 'Could not publish your STOREFRONT clip.' }, { status: 500 })
     }
 
-    return NextResponse.json({ id, postType, featuresUnlocked: true }, { status: 201 })
+    if (existingPost) {
+      const { error: removeError } = await auth.adminClient.storage
+        .from(BUCKET_NAME)
+        .remove([existingPost.storage_path])
+      if (removeError) {
+        console.error('Could not delete the previous STOREFRONT clip:', removeError)
+        return NextResponse.json({ error: 'Your new STOREFRONT clip is live, but the previous clip could not be deleted.' }, { status: 500 })
+      }
+    }
+
+    return NextResponse.json({ id: existingPost?.id ?? id, postType, featuresUnlocked: true }, { status: existingPost ? 200 : 201 })
   } catch (error) {
     console.error('Event video post creation failed:', error)
     return NextResponse.json({ error: 'Could not publish your video.' }, { status: 500 })

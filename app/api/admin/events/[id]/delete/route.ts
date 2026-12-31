@@ -36,7 +36,12 @@ export async function POST(
   }
 
   // Clean up all selfie/avatar videos from storage first (frees up space)
-  const { deletedFiles } = await cleanupEventStorage(id)
+  const cleanup = await cleanupEventStorage(id)
+  if (!cleanup.ok) {
+    console.error('Event media cleanup failed; leaving event intact:', cleanup.error)
+    return NextResponse.json({ error: 'Could not clean event media before deleting the event.' }, { status: 500 })
+  }
+  const { deletedFiles } = cleanup
 
   // "End" immediately before deletion
   const now = new Date().toISOString()

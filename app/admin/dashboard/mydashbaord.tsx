@@ -1,17 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { CalendarDays, CalendarPlus, Camera, Link2, Pointer, Users, Video } from "lucide-react";
+import { Pointer, Video } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import InstallApp from "@/components/InstallApp";
 import { Button } from "@/components/ui/button";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import styles from "./mydashbaord.module.css";
 
 type ActiveEvent = {
@@ -21,32 +14,43 @@ type ActiveEvent = {
   show_name: string | null;
 };
 
-type StageAccess = {
-  url: string;
-  activeUntil: string | null;
-  nextActivationAt: string;
-  nextTransitionAt: string;
-  source: "instant" | "scheduled" | null;
+type LobbyState = "unconfigured" | "countdown" | "open" | "closed" | "crown_rush" | "wiped";
+
+type ActiveLobby = {
+  configured: boolean;
+  title: string;
+  day: string;
+  scheduleText: string;
+  accessLabel: string;
+  doorsOpenAt: string;
+  doorsCloseAt: string;
+  wipeAt: string;
+  override: "auto" | "open" | "closed" | "crown_rush" | "wiped";
+  state: LobbyState;
+  linkUrl: string;
+  source: "manual" | "instant" | "scheduled" | null;
+  countdownTargetAt: string | null;
+  nextTransitionAt: string | null;
+  serverNow: string;
 };
 
-const emptyStageAccess: StageAccess = {
-  url: "",
-  activeUntil: null,
-  nextActivationAt: "",
-  nextTransitionAt: "",
+const emptyLobby: ActiveLobby = {
+  configured: false,
+  title: "",
+  day: "",
+  scheduleText: "",
+  accessLabel: "",
+  doorsOpenAt: "",
+  doorsCloseAt: "",
+  wipeAt: "",
+  override: "auto",
+  state: "unconfigured",
+  linkUrl: "",
   source: null,
+  countdownTargetAt: null,
+  nextTransitionAt: null,
+  serverNow: "",
 };
-
-const stageImages = [
-  "/smiles/one.jpg",
-  "/smiles/two.jpg",
-  "/smiles/three.jpg",
-  "/smiles/four.jpg",
-  "/smiles/five.jpg",
-  "/smiles/six.jpg",
-  "/smiles/seven.jpg",
-  "/smiles/eight.jpg",
-];
 
 // ── Component ────────────────────────────────────────────────────
 export default function MyDashboard() {
@@ -57,13 +61,10 @@ export default function MyDashboard() {
   const [isInviteOpen, setIsInviteOpen] = useState<boolean>(false);
   const [joinLink, setJoinLink] = useState<string>("");
   const [copyLabel, setCopyLabel] = useState<string>("Copy link");
-  const [stageAccess, setStageAccess] = useState<StageAccess>(emptyStageAccess);
-  const [stageLoadError, setStageLoadError] = useState<string | null>(null);
+  const [lobby, setLobby] = useState<ActiveLobby>(emptyLobby);
+  const [lobbyLoadError, setLobbyLoadError] = useState<string | null>(null);
+  const [serverClockOffset, setServerClockOffset] = useState(0);
   const [currentTime, setCurrentTime] = useState(() => Date.now());
-  const [isEventSheetOpen, setIsEventSheetOpen] = useState(false);
-  const [isPeepSheetOpen, setIsPeepSheetOpen] = useState(false);
-  const [isCreatingPeepRequest, setIsCreatingPeepRequest] = useState(false);
-  const [peepRequestError, setPeepRequestError] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -72,70 +73,86 @@ export default function MyDashboard() {
     return () => window.clearInterval(intervalId);
   }, []);
 
-  const activeUntil = stageAccess.activeUntil ? Date.parse(stageAccess.activeUntil) : 0;
-  const isStageActive = Boolean(stageAccess.url && activeUntil > currentTime);
-  const nextActivationAt = Date.parse(stageAccess.nextActivationAt);
-  const isStageStartingSoon = Boolean(
-    !isStageActive &&
-      Number.isFinite(nextActivationAt) &&
-      nextActivationAt > currentTime &&
-      nextActivationAt - currentTime <= 60 * 60 * 1000,
-  );
-  const stageButtonClassName = isStageActive
-    ? `${styles.stageButton} ${styles.stageButtonActive}`
-    : isStageStartingSoon
-      ? `${styles.stageButton} ${styles.stageButtonSoon}`
-      : styles.stageButton;
-  const countdownTarget = isStageActive
-    ? activeUntil
-    : nextActivationAt;
-  const stageCountdown = Math.max(0, Math.ceil((countdownTarget - currentTime) / 1000)) || 0;
+  const serverCurrentTime = currentTime + serverClockOffset;
+  const countdownTarget = lobby.countdownTargetAt ? Date.parse(lobby.countdownTargetAt) : null;
+  const stageCountdown = countdownTarget === null
+    ? 0
+    : Math.max(0, Math.ceil((countdownTarget - serverCurrentTime) / 1000));
   const countdownDays = Math.floor(stageCountdown / (24 * 60 * 60));
   const countdownHours = Math.floor((stageCountdown % (24 * 60 * 60)) / (60 * 60));
   const countdownMinutes = Math.floor((stageCountdown % (60 * 60)) / 60);
   const countdownSeconds = stageCountdown % 60;
+  const canOpenLobby = Boolean(
+    lobby.linkUrl && (lobby.state === "open" || lobby.state === "crown_rush"),
+  );
+  const stageButtonClassName = [
+    styles.stageButton,
+    lobby.state === "open" ? styles.stageButtonActive : "",
+    lobby.state === "closed" ? styles.stageButtonLocked : "",
+    lobby.state === "crown_rush" ? styles.stageButtonRush : "",
+    lobby.state === "wiped" ? styles.stageButtonWiped : "",
+  ].filter(Boolean).join(" ");
+  const stageStateLabel = {
+    unconfigured: "SETUP REQUIRED",
+    countdown: "DOORS OPEN IN",
+    open: lobby.source === "manual" ? "DOORS OPEN" : "DOORS CLOSE IN",
+    closed: "DOORS CLOSED",
+    crown_rush: "CROWN RUSH",
+    wiped: "LOBBY RESET",
+  }[lobby.state];
+  const stageHint = lobby.state === "unconfigured"
+    ? "Lobby schedule not configured"
+    : lobby.state === "closed"
+      ? "Approval / invite only"
+      : lobby.state === "wiped"
+        ? "Lobby reset · event data preserved"
+        : (lobby.state === "open" || lobby.state === "crown_rush") && !lobby.linkUrl
+          ? "Destination link not set"
+          : null;
 
   useEffect(() => {
     let ignore = false;
     let requestSequence = 0;
     let transitionTimeout: number | undefined;
-    const loadStageAccess = async () => {
+    const loadLobby = async () => {
       const sequence = ++requestSequence;
       try {
-        const response = await fetch("/api/admin/pullup-url", { cache: "no-store" });
-        const result: StageAccess & { error?: string } = await response.json();
-        if (!response.ok) throw new Error(result.error || "Could not load stage link status.");
+        const response = await fetch("/events/active-lobby", { cache: "no-store" });
+        const result: ActiveLobby & { error?: string } = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not load the lobby screen.");
+        const serverTime = Date.parse(result.serverNow);
+        if (!Number.isFinite(serverTime)) throw new Error("The lobby response has an invalid server time.");
         if (!ignore && sequence === requestSequence) {
-          setStageAccess(result);
-          setStageLoadError(null);
+          setLobby(result);
+          setServerClockOffset(serverTime - Date.now());
+          setLobbyLoadError(null);
           if (transitionTimeout !== undefined) window.clearTimeout(transitionTimeout);
-          const transitionAt = Date.parse(result.nextTransitionAt);
+          const transitionAt = result.nextTransitionAt ? Date.parse(result.nextTransitionAt) : Number.NaN;
           if (Number.isFinite(transitionAt)) {
             transitionTimeout = window.setTimeout(
-              loadStageAccess,
-              Math.max(100, transitionAt - Date.now() + 100),
+              loadLobby,
+              Math.max(100, transitionAt - serverTime + 100),
             );
           }
         }
       } catch (loadError) {
         if (!ignore && sequence === requestSequence) {
-          setStageAccess(emptyStageAccess);
-          setStageLoadError(
-            loadError instanceof Error ? loadError.message : "Could not load stage link status.",
+          setLobbyLoadError(
+            loadError instanceof Error ? loadError.message : "Could not load the lobby screen.",
           );
         }
       }
     };
 
-    void loadStageAccess();
-    const pollInterval = window.setInterval(loadStageAccess, 5_000);
-    window.addEventListener("focus", loadStageAccess);
+    void loadLobby();
+    const pollInterval = window.setInterval(loadLobby, 5_000);
+    window.addEventListener("focus", loadLobby);
 
     return () => {
       ignore = true;
       window.clearInterval(pollInterval);
       if (transitionTimeout !== undefined) window.clearTimeout(transitionTimeout);
-      window.removeEventListener("focus", loadStageAccess);
+      window.removeEventListener("focus", loadLobby);
     };
   }, []);
 
@@ -188,29 +205,9 @@ export default function MyDashboard() {
   }, []);
 
   // ── handlers ──────────────────────────────────────────────────
-  const handleOpenEventOptions = useCallback(() => {
-    setIsEventSheetOpen(true);
-  }, []);
-
-  const handleRequestPeep = useCallback(async () => {
-    setIsCreatingPeepRequest(true);
-    setPeepRequestError(null);
-    try {
-      const response = await fetch("/api/peep-requests", { method: "POST" });
-      const result: { id?: string; error?: string } = await response.json();
-      if (!response.ok || !result.id) {
-        throw new Error(result.error || "Could not create a Proof request link.");
-      }
-      window.location.href = `/peep/request/${result.id}`;
-    } catch (requestError) {
-      setPeepRequestError(requestError instanceof Error ? requestError.message : "Could not create a Proof request link.");
-      setIsCreatingPeepRequest(false);
-    }
-  }, []);
-
   const handleClockClick = useCallback(() => {
-    if (isStageActive) window.location.assign(stageAccess.url);
-  }, [isStageActive, stageAccess.url]);
+    if (canOpenLobby) window.location.assign(lobby.linkUrl);
+  }, [canOpenLobby, lobby.linkUrl]);
 
   const closeInvite = useCallback(() => {
     setIsInviteOpen(false);
@@ -262,170 +259,72 @@ export default function MyDashboard() {
         <main className={styles.stageCard} aria-label="Candy Swap Dashboard">
           <header className={styles.stageHeader}>
             <h1>CANDYSWAP</h1>
-            <p>SWAP TO TALK</p>
+            <p>PROOF OF NOW</p>
           </header>
 
           <div className={styles.stageButtonWrap}>
-            {isStageActive && <Pointer className={styles.liveHand} aria-hidden="true" />}
+            {canOpenLobby && <Pointer className={styles.liveHand} aria-hidden="true" />}
             <button
               className={stageButtonClassName}
               onClick={handleClockClick}
               type="button"
-              disabled={!isStageActive}
-              aria-label={isStageActive ? "Open live stage link" : "Countdown to Sunday at 3 PM"}
+              disabled={!canOpenLobby}
+              aria-label={canOpenLobby ? `Open ${lobby.title}` : stageStateLabel}
             >
               <span className={styles.ringArc} aria-hidden="true" />
-              <span className={styles.stagePhoto} aria-hidden="true">
-                {stageImages.map((image, index) => (
-                  <img key={image} src={image} alt="" style={{ animationDelay: `${index * 3}s` }} />
-                ))}
-              </span>
               <span className={styles.stageContent}>
-                <strong>PULL UP</strong>
-                <span className={styles.countdownGrid} aria-label={`${countdownDays} days, ${countdownHours} hours, ${countdownMinutes} minutes, ${countdownSeconds} seconds`}>
-                  <span className={styles.countdownUnit}>
-                    <b>{String(countdownDays).padStart(2, "0")}</b>
-                    <small>Days</small>
+                <span className={styles.stageEyebrow}>{lobby.day || "SET EVENT DAY"}</span>
+                <strong>{lobby.title || "EVENT DETAILS COMING SOON"}</strong>
+                <span className={styles.stageDay}>{stageStateLabel}</span>
+                {countdownTarget !== null && (
+                  <span className={styles.countdownGrid} aria-label={`${countdownDays} days, ${countdownHours} hours, ${countdownMinutes} minutes, ${countdownSeconds} seconds`}>
+                    <span className={styles.countdownUnit}>
+                      <b>{String(countdownDays).padStart(2, "0")}</b>
+                      <small>Days</small>
+                    </span>
+                    <span className={styles.countdownUnit}>
+                      <b>{String(countdownHours).padStart(2, "0")}</b>
+                      <small>Hours</small>
+                    </span>
+                    <span className={styles.countdownUnit}>
+                      <b>{String(countdownMinutes).padStart(2, "0")}</b>
+                      <small>Mins</small>
+                    </span>
+                    <span className={styles.countdownUnit}>
+                      <b>{String(countdownSeconds).padStart(2, "0")}</b>
+                      <small>Sec</small>
+                    </span>
                   </span>
-                  <span className={styles.countdownUnit}>
-                    <b>{String(countdownHours).padStart(2, "0")}</b>
-                    <small>Hours</small>
-                  </span>
-                  <span className={styles.countdownUnit}>
-                    <b>{String(countdownMinutes).padStart(2, "0")}</b>
-                    <small>Mins</small>
-                  </span>
-                  <span className={styles.countdownUnit}>
-                    <b>{String(countdownSeconds).padStart(2, "0")}</b>
-                    <small>Sec</small>
-                  </span>
+                )}
+                <span className={styles.stageInfo}>
+                  {lobby.scheduleText || "Set the schedule in Admin Dashboard"}
                 </span>
-                {stageLoadError ? <small role="alert">{stageLoadError}</small> : null}
+                <span className={styles.stageAudience}>
+                  {lobby.accessLabel || "Set the access label in Admin Dashboard"}
+                </span>
+                {stageHint ? <small>{stageHint}</small> : null}
+                {lobbyLoadError ? <small role="alert">{lobbyLoadError}</small> : null}
               </span>
             </button>
           </div>
 
           <div className={styles.buttonRow}>
             <button
-              className={styles.actionButtonLink}
-              onClick={handleOpenEventOptions}
-              type="button"
-              title="Open event options"
-            >
-              <CalendarDays className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-              EVENTS
-            </button>
-            <button
               className={styles.actionButtonShowup}
-              onClick={() => {
-                setPeepRequestError(null);
-                setIsPeepSheetOpen(true);
-              }}
+              onClick={() => window.location.assign("/proof-it")}
               type="button"
-              title="Open proof options"
+              title="Open PROOF IT"
             >
-              PROOF
-              <Video className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
+              <Video className="h-3.5 w-3.5" aria-hidden="true" />
+              PROOF IT
             </button>
+            <span className={styles.proofTagline}>...make me believe you</span>
           </div>
         </main>
         <div className={styles.installButtonRow}>
           <InstallApp />
         </div>
       </div>
-
-      <Sheet open={isEventSheetOpen} onOpenChange={setIsEventSheetOpen}>
-        <SheetContent
-          side="bottom"
-          className="rounded-t-3xl border-white/10 bg-zinc-950 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 text-white sm:px-8"
-        >
-          <SheetHeader className="px-0 text-left">
-            <SheetTitle className="text-xl text-white">Events</SheetTitle>
-            <SheetDescription className="text-zinc-400">
-              Join an existing event or create a new one.
-            </SheetDescription>
-          </SheetHeader>
-          <div className="mt-2 grid gap-3 sm:grid-cols-2">
-            <Button
-              className="h-auto min-h-20 justify-start rounded-2xl bg-gradient-to-r from-red-600 to-rose-500 px-5 py-4 text-left text-white shadow-lg shadow-red-950/30 hover:from-red-500 hover:to-rose-400"
-              onClick={() => {
-                setIsEventSheetOpen(false);
-                window.location.href = "/events";
-              }}
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15">
-                <Users className="h-5 w-5" />
-              </span>
-              <span className="flex flex-col items-start gap-1">
-                <span className="font-semibold">JOIN AN EVENT</span>
-                <span className="text-xs font-normal text-white/80">Find and join an event</span>
-              </span>
-            </Button>
-            <Button
-              className="h-auto min-h-20 justify-start rounded-2xl border border-emerald-400/25 bg-gradient-to-r from-emerald-700 to-teal-600 px-5 py-4 text-left text-white shadow-lg shadow-emerald-950/30 hover:from-emerald-600 hover:to-teal-500"
-              onClick={() => {
-                setIsEventSheetOpen(false);
-                window.location.href = "/admin/create";
-              }}
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15">
-                <CalendarPlus className="h-5 w-5" />
-              </span>
-              <span className="flex flex-col items-start gap-1">
-                <span className="font-semibold">CREATE AN EVENT</span>
-                <span className="text-xs font-normal text-white/80">Set up your event</span>
-              </span>
-            </Button>
-          </div>
-        </SheetContent>
-      </Sheet>
-
-      <Sheet open={isPeepSheetOpen} onOpenChange={setIsPeepSheetOpen}>
-        <SheetContent
-          side="bottom"
-          className="rounded-t-3xl border-white/10 bg-zinc-950 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 text-white sm:px-8"
-        >
-          <SheetHeader className="px-0 text-left">
-            <SheetTitle className="text-xl text-white">Choose your Proof</SheetTitle>
-            <SheetDescription className="text-zinc-400">
-              Record one yourself or invite someone to send you a 3-second video.
-            </SheetDescription>
-          </SheetHeader>
-          <div className="mt-2 grid gap-3 sm:grid-cols-2">
-            <Button
-              className="h-auto min-h-20 justify-start rounded-2xl bg-gradient-to-r from-red-600 to-rose-500 px-5 py-4 text-left text-white shadow-lg shadow-red-950/30 hover:from-red-500 hover:to-rose-400"
-              onClick={() => {
-                setIsPeepSheetOpen(false);
-                window.location.href = "/peep/create";
-              }}
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15">
-                <Camera className="h-5 w-5" />
-              </span>
-              <span className="flex flex-col items-start gap-1">
-                <span className="font-semibold">TAKE a PROOF</span>
-                <span className="text-xs font-normal text-white/80">Record your own Proof</span>
-              </span>
-            </Button>
-            <Button
-              className="h-auto min-h-20 justify-start rounded-2xl border border-emerald-400/25 bg-gradient-to-r from-emerald-700 to-teal-600 px-5 py-4 text-left text-white shadow-lg shadow-emerald-950/30 hover:from-emerald-600 hover:to-teal-500"
-              onClick={handleRequestPeep}
-              disabled={isCreatingPeepRequest}
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15">
-                {isCreatingPeepRequest ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Link2 className="h-5 w-5" />}
-              </span>
-              <span className="flex flex-col items-start gap-1">
-                <span>{isCreatingPeepRequest ? "Creating link..." : "REQUEST a PROOF"}</span>
-                <span className="text-xs font-normal text-white/80">Invite someone to record for you</span>
-              </span>
-            </Button>
-          </div>
-          {peepRequestError && (
-            <p className="mt-3 text-sm text-red-300" role="alert">{peepRequestError}</p>
-          )}
-        </SheetContent>
-      </Sheet>
 
     </div>
   );

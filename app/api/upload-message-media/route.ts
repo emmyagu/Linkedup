@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient()
     
     const isVideo = file.type.startsWith('video')
-    const extension = isVideo ? 'mp4' : 'mp3'
+    const extension = file.type.includes('webm') ? 'webm' : isVideo ? 'mp4' : 'mp3'
     const filename = `${eventId}/${chatId}/${Date.now()}.${extension}`
 
     const { error: uploadError } = await supabase.storage

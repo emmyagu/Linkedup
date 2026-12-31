@@ -10,7 +10,7 @@ const RECORD_DURATION = 3 // seconds
 
 interface SelfieCaptureProps {
   variant?: 'default' | 'join' | 'peep'
-  purpose?: 'peep' | 'dump' | 'shop' | 'chat'
+  purpose?: 'peep' | 'dump' | 'shop' | 'storefront' | 'chat'
   recordOnCameraChoice?: boolean
   username?: string
   onCapture: (blob: Blob | null, recordingMode: 'selfie' | 'back', durationSeconds: number) => void
@@ -37,11 +37,17 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
   const [isRecording, setIsRecording] = useState(false)
   const [countdown, setCountdown] = useState(RECORD_DURATION)
   const [capturedVideoUrl, setCapturedVideoUrl] = useState<string | null>(null)
-  const [facingMode, setFacingMode] = useState<'user' | 'environment'>(capturePurpose === 'shop' ? 'environment' : 'user')
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>(
+    capturePurpose === 'shop' || capturePurpose === 'storefront' ? 'environment' : 'user',
+  )
   const [isPhone, setIsPhone] = useState(false)
 
   const isCircleVariant = variant !== 'default'
-  const recordingDuration = variant === 'peep' && facingMode === 'environment' ? 9 : RECORD_DURATION
+  const recordingDuration = capturePurpose === 'storefront'
+    ? 15
+    : variant === 'peep' && facingMode === 'environment'
+      ? 9
+      : RECORD_DURATION
 
   const startCamera = useCallback(async () => {
     if (streamRef.current) return

@@ -44,6 +44,8 @@
 
 .installButtonRow {
   display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
   width: 100%;
   margin-top: 8px;
@@ -52,8 +54,8 @@
 .stageCard {
   position: relative;
   z-index: 2;
-  width: min(360px, 100%);
-  height: min(560px, calc(100dvh - 80px));
+  width: min(320px, 100%);
+  height: min(520px, calc(100dvh - 80px));
   min-height: 0;
   flex: 0 0 auto;
   box-sizing: border-box;
@@ -61,9 +63,9 @@
   flex-direction: column;
   align-items: center;
   border: 1.5px solid rgba(145, 158, 210, 0.7);
-  border-radius: 34px;
+  border-radius: 36px;
   background:
-    linear-gradient(180deg, rgba(18, 23, 41, 0.92) 0%, rgba(10, 14, 27, 0.96) 68%, rgba(6, 9, 17, 0.98) 100%);
+    linear-gradient(180deg, rgba(7, 6, 17, 0.98) 0%, rgba(3, 3, 10, 0.99) 100%);
   box-shadow:
     0 28px 70px rgba(0, 0, 0, 0.55),
     inset 0 1px 0 rgba(183, 192, 232, 0.12);
@@ -71,46 +73,47 @@
 
 .stageHeader {
   width: 100%;
-  min-height: 112px;
+  min-height: 94px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  padding-top: 40px;
+  padding-top: 38px;
   box-sizing: border-box;
   text-align: center;
 }
 
 .stageHeader h1 {
   margin: 0;
-  font-size: 29px;
+  font-size: 22px;
   line-height: 1;
   font-weight: 800;
-  letter-spacing: -1.2px;
+  letter-spacing: 0.1px;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
 }
 
 .stageHeader p {
-  margin: 8px 0 0;
+  margin: 4px 0 0;
   color: rgba(221, 224, 239, 0.72);
   font-family: Georgia, "Times New Roman", serif;
   font-size: 10px;
   line-height: 1;
-  letter-spacing: 4px;
+  font-size: 8px;
+  letter-spacing: 2px;
   text-transform: uppercase;
 }
 
 .stageButtonWrap {
   position: relative;
-  width: 260px;
-  height: 260px;
-  flex: 0 0 260px;
-  margin-top: 60px;
+  width: 280px;
+  height: 280px;
+  flex: 0 0 280px;
+  margin-top: 24px;
 }
 
 .liveHand {
   position: absolute;
-  top: -48px;
+  top: -40px;
   left: 50%;
   z-index: 4;
   width: 40px;
@@ -144,7 +147,7 @@
   border-radius: 50%;
   padding: 12px;
   background:
-    linear-gradient(#090d18, #090d18) padding-box,
+    linear-gradient(#05040b, #05040b) padding-box,
     conic-gradient(from var(--stage-ring-angle, 168deg),
       #ff3030,
       #ff3030) border-box;
@@ -193,6 +196,7 @@
 
 .stageButton:disabled {
   opacity: 1;
+  cursor: not-allowed;
 }
 
 .stageButtonActive {
@@ -225,6 +229,68 @@
     inset 0 0 30px rgba(0, 0, 0, 0.72);
 }
 
+.stageButtonLocked {
+  --stage-glow-rgb: 145, 151, 164;
+  background:
+    linear-gradient(#090d18, #090d18) padding-box,
+    conic-gradient(from var(--stage-ring-angle, 168deg), #777f91, #a4aab7, #777f91) border-box;
+  box-shadow:
+    0 0 0 3px rgba(5, 8, 15, 0.95),
+    0 0 22px rgba(145, 151, 164, 0.3),
+    inset 0 0 30px rgba(0, 0, 0, 0.72);
+  cursor: not-allowed;
+}
+
+.stageButtonLocked .stageDay,
+.stageButtonWiped .stageDay {
+  color: #b7bdc9;
+}
+
+.stageButtonLocked .ringArc,
+.stageButtonWiped .ringArc {
+  border-top-color: rgba(183, 189, 201, 0.9);
+  border-right-color: rgba(130, 138, 152, 0.75);
+  filter: drop-shadow(0 0 7px rgba(155, 164, 181, 0.58));
+}
+
+.stageButtonRush {
+  --stage-glow-rgb: 255, 190, 64;
+  background:
+    linear-gradient(#100d13, #100d13) padding-box,
+    conic-gradient(from var(--stage-ring-angle, 168deg), #ffbd42, #ff7b32, #ffdf71, #ffbd42) border-box;
+  box-shadow:
+    0 0 0 3px rgba(5, 8, 15, 0.95),
+    0 0 34px rgba(255, 174, 53, 0.48),
+    inset 0 0 30px rgba(0, 0, 0, 0.72);
+  cursor: pointer;
+}
+
+.stageButtonRush:disabled {
+  cursor: not-allowed;
+}
+
+.stageButtonRush .stageDay {
+  color: #ffd166;
+}
+
+.stageButtonRush .ringArc {
+  border-top-color: rgba(255, 223, 113, 0.98);
+  border-right-color: rgba(255, 146, 55, 0.82);
+  filter: drop-shadow(0 0 7px rgba(255, 181, 58, 0.8));
+}
+
+.stageButtonWiped {
+  --stage-glow-rgb: 108, 116, 132;
+  background:
+    linear-gradient(#090d18, #090d18) padding-box,
+    conic-gradient(from var(--stage-ring-angle, 168deg), #555d6c, #9299a6, #555d6c) border-box;
+  box-shadow:
+    0 0 0 3px rgba(5, 8, 15, 0.95),
+    0 0 18px rgba(108, 116, 132, 0.22),
+    inset 0 0 30px rgba(0, 0, 0, 0.72);
+  cursor: not-allowed;
+}
+
 .stageButtonSoon {
   --stage-glow-rgb: 255, 228, 92;
   background:
@@ -249,37 +315,6 @@
     0 0 0 3px rgba(5, 8, 15, 0.95),
     0 0 38px rgba(255, 228, 92, 0.6),
     inset 0 0 30px rgba(0, 0, 0, 0.72);
-}
-
-.stagePhoto {
-  position: absolute;
-  inset: 11px;
-  z-index: 0;
-  overflow: hidden;
-  border-radius: 50%;
-  background: #090d18;
-  pointer-events: none;
-}
-
-.stagePhoto img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  object-fit: cover;
-  filter: blur(3px) brightness(0.46) saturate(0.82);
-  transform: scale(1.08);
-  animation: stagePhotoCycle 24s steps(1, end) infinite;
-}
-
-@keyframes stagePhotoCycle {
-  0%, 12.5% {
-    opacity: 1;
-  }
-  12.51%, 100% {
-    opacity: 0;
-  }
 }
 
 .ringArc {
@@ -314,20 +349,65 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  transform: translateY(-2px);
+  transform: translateY(3px);
 }
 
 .stageContent strong {
-  font-size: 43px;
-  line-height: 1;
+  display: -webkit-box;
+  max-width: 220px;
+  margin-top: 5px;
+  font-size: clamp(20px, 7vw, 30px);
+  line-height: 1.02;
   font-weight: 800;
-  letter-spacing: -1px;
+  letter-spacing: -0.5px;
   text-shadow: 0 3px 5px rgba(0, 0, 0, 0.9);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.stageEyebrow {
+  max-width: calc(100% - 32px);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 7px;
+  letter-spacing: 2px;
+  overflow-wrap: anywhere;
+}
+
+.stageDay {
+  margin-top: 5px;
+  color: #ff2638;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 3px;
+}
+
+.stageInfo {
+  max-width: calc(100% - 32px);
+  margin-top: 10px;
+  padding: 5px 8px;
+  border: 1px solid rgba(255, 42, 59, 0.28);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 7px;
+  line-height: 1.2;
+  letter-spacing: 0.2px;
+  overflow-wrap: anywhere;
+}
+
+.stageAudience {
+  max-width: calc(100% - 32px);
+  margin-top: 10px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 8px;
+  letter-spacing: 0.5px;
+  overflow-wrap: anywhere;
 }
 
 .stageContent b {
-  margin-top: 8px;
-  font-size: 20px;
+  margin-top: 6px;
+  font-size: 16px;
   line-height: 1;
   font-weight: 800;
   letter-spacing: 0.2px;
@@ -339,11 +419,11 @@
   grid-template-columns: repeat(4, auto);
   align-items: start;
   justify-content: center;
-  gap: 7px;
+  gap: 8px;
   margin-top: 10px;
   color: rgba(255, 255, 255, 0.86);
   font-family: Arial, Helvetica, sans-serif;
-  font-size: 18px;
+  font-size: 17px;
   line-height: 1;
   font-weight: 800;
   letter-spacing: 0.5px;
@@ -353,7 +433,7 @@
 
 .countdownUnit {
   display: flex;
-  min-width: 36px;
+  min-width: 38px;
   flex-direction: column;
   align-items: center;
   gap: 5px;
@@ -361,7 +441,7 @@
 
 .countdownUnit b {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
   line-height: 1;
   letter-spacing: 0.5px;
   text-shadow: 0 2px 5px rgba(0, 0, 0, 0.95);
@@ -371,7 +451,7 @@
   max-width: none;
   margin: 0;
   color: rgba(255, 255, 255, 0.72);
-  font-size: 8px;
+  font-size: 7px;
   line-height: 1;
   font-weight: 500;
   letter-spacing: 0;
@@ -389,53 +469,50 @@
 .buttonRow {
   width: 100%;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 16px;
+  gap: 7px;
   margin-top: auto;
   margin-bottom: 32px;
 }
 
-.actionButtonLink,
 .actionButtonShowup {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  width: 134px;
-  height: 50px;
+  width: 160px;
+  height: 40px;
   border-radius: 999px;
-  background: rgba(8, 11, 20, 0.72);
-  color: rgba(255, 255, 255, 0.72);
+  border: 0;
+  background: #ec0000;
+  color: #fff;
+  box-shadow: 0 0 18px rgba(255, 0, 20, 0.58);
   font-family: Arial, Helvetica, sans-serif;
-  font-size: 12px;
+  font-size: 10px;
   font-weight: 700;
-  letter-spacing: 1.4px;
+  letter-spacing: 2px;
   cursor: pointer;
-  transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+  transition: background 160ms ease, box-shadow 160ms ease;
 }
 
-.actionButtonLink {
-  border: 1.5px solid rgba(223, 45, 45, 0.92);
-  box-shadow: inset 0 0 12px rgba(230, 38, 38, 0.05);
-}
-
-.actionButtonShowup {
-  border: 1.5px solid rgba(179, 48, 79, 0.9);
-  box-shadow: inset 0 0 12px rgba(179, 48, 79, 0.05);
-}
-
-.actionButtonLink:hover,
 .actionButtonShowup:hover {
   color: #fff;
-  background: rgba(20, 24, 38, 0.92);
+  background: #ff1010;
+  box-shadow: 0 0 24px rgba(255, 0, 20, 0.8);
 }
 
-.actionButtonLink:focus-visible,
 .actionButtonShowup:focus-visible,
 .stageButton:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 4px;
+}
+
+.proofTagline {
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 7px;
+  letter-spacing: 0.5px;
 }
 
 .toast {
@@ -528,22 +605,23 @@
 
 @media (max-height: 760px) {
   .stageHeader {
-    min-height: 96px;
-    padding-top: 34px;
+    min-height: 84px;
+    padding-top: 30px;
   }
 
   .stageButtonWrap {
-    width: 250px;
-    height: 250px;
-    flex-basis: 250px;
-    margin-top: 52px;
+    width: 270px;
+    height: 270px;
+    flex-basis: 270px;
+    margin-top: 20px;
   }
 
-  .stageContent strong { font-size: 38px; }
-  .stageContent b { font-size: 18px; }
+  .stageContent strong {
+    font-size: 28px;
+  }
 
   .buttonRow {
-    margin-bottom: 34px;
+    margin-bottom: 30px;
   }
 }
 
@@ -553,24 +631,15 @@
   }
 
   .stageHeader {
-    min-height: 112px;
+    min-height: 92px;
   }
 
   .stageButtonWrap {
-    width: min(260px, calc(100vw - 84px));
+    width: min(280px, calc(100vw - 64px));
     height: auto;
     aspect-ratio: 1;
     flex-basis: auto;
-    margin-top: clamp(48px, 6vh, 60px);
-  }
-
-  .buttonRow {
-    gap: 12px;
-  }
-
-  .actionButtonLink,
-  .actionButtonShowup {
-    width: min(134px, calc((100vw - 60px) / 2));
+    margin-top: 20px;
   }
 }
 
@@ -580,25 +649,54 @@
   }
 
   .stageHeader {
-    min-height: 72px;
-    padding-top: 16px;
+    min-height: 50px;
+    padding-top: 10px;
   }
 
   .stageButtonWrap {
-    width: min(180px, calc(100vw - 72px), calc(100dvh - 220px));
+    width: min(200px, calc(100vw - 72px), calc(100dvh - 198px));
     height: auto;
     aspect-ratio: 1;
     flex-basis: auto;
-    margin-top: clamp(44px, 6vh, 50px);
+    margin-top: 6px;
   }
 
   .buttonRow {
-    margin-bottom: 16px;
+    margin-bottom: 0;
   }
 
-  .actionButtonLink,
-  .actionButtonShowup {
-    height: 48px;
+  .stageContent strong {
+    max-width: 155px;
+    font-size: 24px;
+  }
+
+  .stageDay {
+    margin-top: 3px;
+  }
+
+  .countdownGrid {
+    gap: 3px;
+    margin-top: 5px;
+  }
+
+  .countdownUnit {
+    min-width: 30px;
+    gap: 3px;
+  }
+
+  .countdownUnit b {
+    font-size: 15px;
+  }
+
+  .stageInfo {
+    margin-top: 4px;
+    padding: 3px 5px;
+    font-size: 5.5px;
+  }
+
+  .stageAudience {
+    margin-top: 4px;
+    font-size: 6px;
   }
 }
 
@@ -611,20 +709,10 @@
     animation: none;
   }
 
-  .stagePhoto img {
-    animation: none;
-    opacity: 0;
-  }
-
-  .stagePhoto img:first-child {
-    opacity: 1;
-  }
-
   .ringArc {
     animation: none;
   }
 
-  .actionButtonLink,
   .actionButtonShowup {
     transition: none;
   }

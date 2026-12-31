@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 
-const REQUEST_LIFETIME_MS = 3 * 60 * 60 * 1000
+const REQUEST_LIFETIME_MS = 24 * 60 * 60 * 1000
 
 export async function POST() {
   try {

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, useRef } from 'react'
-import { Clock, Mic, Video, X, Square, Send, ArrowLeft, Sticker, MoreVertical, Crown, LockKeyhole } from 'lucide-react'
+import { Clock, Mic, Video, X, Square, Send, ArrowLeft, Sticker, MoreVertical, Crown, LockKeyhole, ShieldCheck } from 'lucide-react'
 import type { Chat, EventUser, Message, UserSession, Event } from '@/lib/types'
 import {
   DropdownMenu,
@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { CandyMatchGame } from '@/components/chat/candy-match-game'
+import { CandyRainBanner } from '@/components/chat/candy-rain-banner'
 import { SelfieImage } from '@/components/show/user-card'
 import { SelfieCapture } from '@/components/join/selfie-capture'
 import { useCallback } from 'react'
@@ -37,6 +38,7 @@ export default function ChatPage() {
   const router = useRouter()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const expiryRequestRef = useRef<string | null>(null)
 
   // Recording refs
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -53,6 +55,9 @@ export default function ChatPage() {
   const [replyTo, setReplyTo] = useState<Message | null>(null)
   const [event, setEvent] = useState<Event | null>(null)
   const [timeRemaining, setTimeRemaining] = useState('')
+  const [chatRemainingSeconds, setChatRemainingSeconds] = useState<number | null>(null)
+  const [chatClosed, setChatClosed] = useState(false)
+  const [chatSendError, setChatSendError] = useState<string | null>(null)
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   const [selectedEmojis, setSelectedEmojis] = useState<string[]>([])
   const [isMultiSelectMode, setIsMultiSelectMode] = useState(false)
@@ -62,7 +67,8 @@ export default function ChatPage() {
   const [showChatVideoCapture, setShowChatVideoCapture] = useState(false)
   const [postCaptureType, setPostCaptureType] = useState<'dump' | 'shop' | null>(null)
   const [candyGameComplete, setCandyGameComplete] = useState(false)
-  const canUseDumpAndShop = candyGameComplete || session?.joinedViaQr === true
+  const [isCreator, setIsCreator] = useState(false)
+  const [levelUpNotice, setLevelUpNotice] = useState<string | null>(null)
   const [isPublishingPost, setIsPublishingPost] = useState(false)
   const [isSendingChatVideo, setIsSendingChatVideo] = useState(false)
   const [chatVideoError, setChatVideoError] = useState<string | null>(null)
@@ -70,6 +76,13 @@ export default function ChatPage() {
   const [postNotice, setPostNotice] = useState<string | null>(null)
   const [reportReason, setReportReason] = useState('')
   const [isProcessingAction, setIsProcessingAction] = useState(false)
+  const [approvalState, setApprovalState] = useState<{
+    viewerRole: 'guest' | 'ambassador'
+    isApproved: boolean
+    request: { id: string; status: 'pending' | 'approved'; created_at: string } | null
+  } | null>(null)
+  const [approvalError, setApprovalError] = useState<string | null>(null)
+  const [isApprovalProcessing, setIsApprovalProcessing] = useState(false)
 
   // Latest broadcast popup (admin -> all attendees). Keep only one.
   const [broadcastMsg, setBroadcastMsg] = useState<{ id: string; content: string; sender_name: string; created_at: string } | null>(null)
@@ -83,6 +96,182 @@ export default function ChatPage() {
   const [isRecording, setIsRecording] = useState(false)
   const [recordingType, setRecordingType] = useState<'video' | 'audio' | null>(null)
   const [recordingTime, setRecordingTime] = useState(0)
+  const isLockedIn = chat?.chat_kind === 'lock_in'
+  const canUseDumpAndShop = isLockedIn && (isCreator || session?.joinedViaQr === true)
+
+  const handleCandyLevelUp = useCallback((level: number, score: number) => {
+    setLevelUpNotice(`Level ${level} unlocked · +5 points · ${score} total points`)
+    window.setTimeout(() => setLevelUpNotice(null), 6000)
+  }, [])
+
+  useEffect(() => {
+    if (!chat || chat.chat_kind !== 'talking_stage' || !chat.expires_at) {
+      setChatRemainingSeconds(null)
+      setChatClosed(false)
+      return
+    }
+
+    const updateRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((Date.parse(chat.expires_at!) - Date.now()) / 1000))
+      setChatRemainingSeconds(remaining)
+      setChatClosed(remaining === 0)
+      if (
+        remaining !== 0
+        || !session
+        || expiryRequestRef.current === chat.id
+        || expiryRequestRef.current === `closed:${chat.id}`
+      ) return
+
+      expiryRequestRef.current = chat.id
+      void (async () => {
+        try {
+          const response = await fetch(`/api/chats/${chat.id}/expire`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              eventId,
+              eventUserId: session.eventUserId,
+              sessionToken: session.sessionToken,
+            }),
+            cache: 'no-store',
+          })
+          const payload = await response.json() as { closed?: boolean; error?: string }
+          if (!response.ok || !payload.closed) {
+            throw new Error(payload.error || 'Could not close this timed-out conversation.')
+          }
+          expiryRequestRef.current = `closed:${chat.id}`
+          setChat((current) => current?.id === chat.id ? { ...current, is_active: false } : current)
+        } catch (expiryError) {
+          console.error('Could not close expired TalkingStage:', expiryError)
+          setChatSendError('This conversation timed out but could not be closed on the server.')
+        }
+      })()
+    }
+
+    updateRemaining()
+    const interval = window.setInterval(updateRemaining, 1000)
+    return () => window.clearInterval(interval)
+  }, [chat, session, eventId])
+
+  const loadApprovalStatus = useCallback(async () => {
+    if (!session || !chat) return
+    try {
+      const response = await fetch('/api/events/admission/requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'status',
+          eventId,
+          eventUserId: session.eventUserId,
+          sessionToken: session.sessionToken,
+          chatId: chat.id,
+        }),
+        cache: 'no-store',
+      })
+      const payload = await response.json() as {
+        viewerRole?: 'guest' | 'ambassador'
+        isApproved?: boolean
+        request?: { id: string; status: 'pending' | 'approved'; created_at: string } | null
+        error?: string
+      }
+      if (!response.ok) throw new Error(payload.error || 'Could not load approval status.')
+      if (payload.viewerRole !== 'guest' && payload.viewerRole !== 'ambassador') {
+        setApprovalState(null)
+        return
+      }
+      setApprovalState({
+        viewerRole: payload.viewerRole,
+        isApproved: payload.isApproved === true,
+        request: payload.request ?? null,
+      })
+      setApprovalError(null)
+    } catch (statusError) {
+      console.error('Could not load chat approval status:', statusError)
+      setApprovalError(statusError instanceof Error ? statusError.message : 'Could not load approval status.')
+    }
+  }, [session, chat, eventId])
+
+  useEffect(() => {
+    if (!session || !chat || !partner) return
+    void loadApprovalStatus()
+    const interval = window.setInterval(() => void loadApprovalStatus(), 5000)
+    return () => window.clearInterval(interval)
+  }, [session, chat, partner, loadApprovalStatus])
+
+  useEffect(() => {
+    if (
+      !session
+      || !event?.approval_required
+      || approvalState?.viewerRole !== 'guest'
+      || partner?.event_role !== 'ambassador'
+      || approvalState.isApproved
+    ) return
+
+    let cancelled = false
+    let paused = false
+    const updateTimer = async (action: 'pause' | 'resume') => {
+      const response = await fetch('/api/events/admission/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          eventId,
+          eventUserId: session.eventUserId,
+          sessionToken: session.sessionToken,
+        }),
+        cache: 'no-store',
+      })
+      const payload = await response.json() as { error?: string }
+      if (!response.ok) throw new Error(payload.error || `Could not ${action} your Guest timer.`)
+    }
+
+    void updateTimer('pause').then(() => {
+      paused = true
+      if (cancelled) return updateTimer('resume')
+      return undefined
+    }).catch((timerError: unknown) => {
+      console.error('Could not pause Guest timer in Ambassador chat:', timerError)
+      setApprovalError(timerError instanceof Error ? timerError.message : 'Could not pause your Guest timer.')
+    })
+
+    return () => {
+      cancelled = true
+      if (paused) {
+        void updateTimer('resume').catch((timerError: unknown) => {
+          console.error('Could not resume Guest timer after Ambassador chat:', timerError)
+          setApprovalError(timerError instanceof Error ? timerError.message : 'Could not resume your Guest timer.')
+        })
+      }
+    }
+  }, [approvalState, event?.approval_required, eventId, partner?.event_role, session])
+
+  async function submitApprovalAction(action: 'request' | 'approve') {
+    if (!session || !chat || !approvalState || isApprovalProcessing) return
+    setIsApprovalProcessing(true)
+    setApprovalError(null)
+    try {
+      const response = await fetch('/api/events/admission/requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          eventId,
+          eventUserId: session.eventUserId,
+          sessionToken: session.sessionToken,
+          chatId: chat.id,
+          requestId: approvalState.request?.id,
+        }),
+      })
+      const payload = await response.json() as { error?: string }
+      if (!response.ok) throw new Error(payload.error || 'Could not update approval.')
+      await loadApprovalStatus()
+    } catch (actionError) {
+      console.error('Could not update chat approval:', actionError)
+      setApprovalError(actionError instanceof Error ? actionError.message : 'Could not update approval.')
+    } finally {
+      setIsApprovalProcessing(false)
+    }
+  }
 
   async function hasBlockedRelation(supabase: ReturnType<typeof createClient>, user1Id: string, user2Id: string) {
     const { data } = await supabase
@@ -198,6 +387,24 @@ export default function ChatPage() {
 
     loadData()
   }, [eventId, chatId, router])
+
+  useEffect(() => {
+    if (!chat) return
+
+    const supabase = createClient()
+    const channel = supabase
+      .channel(`chat-${chatId}-lifecycle`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'chats', filter: `id=eq.${chatId}` },
+        (payload) => setChat(payload.new as Chat),
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [chat?.id, chatId])
 
   // Real-time broadcast popup (admin -> all attendees). Keep only latest.
   useEffect(() => {
@@ -444,8 +651,13 @@ return () => {
   }, [messages])
 
   async function sendMessage(content: string, type: 'text' | 'video' | 'audio' = 'text'): Promise<boolean> {
-    if (!session || !chat || !partner || isSending) return false
+    if (!session || !chat || !partner || isSending || chatClosed) return false
+    if (type !== 'text' && !isLockedIn) {
+      setChatSendError('Voice and video unlock after you Lock In.')
+      return false
+    }
 
+    setChatSendError(null)
     const supabase = createClient()
     const isBlocked = await hasBlockedRelation(supabase, session.eventUserId, partner.id)
     if (isBlocked) {
@@ -471,18 +683,11 @@ return () => {
 
     if (error) {
       console.error('Send error:', error)
-      // Still add the message locally so it shows - this is a workaround
-      // In production you'd want proper error handling
-      const tempMessage: Message = {
-        id: `temp-${Date.now()}`,
-        chat_id: chatId,
-        sender_id: session.eventUserId,
-        content: content,
-        created_at: new Date().toISOString(),
-        reply_to_id: replyToId,
-        message_type: type,
+      setChatSendError(error.message || 'Could not send this message.')
+      if (error.message.toLowerCase().includes('talkingstage has ended')) {
+        setChatClosed(true)
+        setChatRemainingSeconds(0)
       }
-      setMessages(prev => [...prev, tempMessage])
     } else if (data) {
       // Add message to state immediately
       setMessages(prev => {
@@ -496,19 +701,21 @@ return () => {
     return !error && Boolean(data)
   }
 
-  function handleTextSubmit(e: React.FormEvent) {
+  async function handleTextSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (chatClosed) return
     if (isMultiSelectMode && selectedEmojis.length > 0) {
       const emojiMessage = selectedEmojis.join('')
-      sendMessage(emojiMessage, 'text')
+      const sent = await sendMessage(emojiMessage, 'text')
+      if (!sent) return
       setSelectedEmojis([])
       setIsMultiSelectMode(false)
       setShowEmojiPicker(false)
       return
     }
     if (!newMessage.trim() || isSending) return
-    sendMessage(newMessage.trim(), 'text')
-    setNewMessage('')
+    const sent = await sendMessage(newMessage.trim(), 'text')
+    if (sent) setNewMessage('')
   }
 
   function onEmojiClick(emojiObject: any) {
@@ -668,7 +875,7 @@ function cancelReply() {
     recordingMode: 'selfie' | 'back',
     durationSeconds: number,
   ) {
-    if (!blob || !postCaptureType || !session) {
+    if (!blob || !postCaptureType || !session || !isLockedIn || chatClosed) {
       setPostError('Could not identify this video post. Please record it again.')
       return
     }
@@ -701,7 +908,7 @@ function cancelReply() {
   }
 
   async function sendChatVideo(blob: Blob | null) {
-    if (!blob || !session) {
+    if (!blob || !session || !isLockedIn || chatClosed) {
       setChatVideoError('Could not prepare this video. Please record it again.')
       return
     }
@@ -740,8 +947,15 @@ function cancelReply() {
 
   // Start audio recording
   async function startAudioRecording() {
+    if (!isLockedIn || chatClosed || !session) return
+
+    let recordingStream: MediaStream | null = null
     try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Audio recording is not supported by this browser.')
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      recordingStream = stream
       streamRef.current = stream
 
       const mediaRecorder = new MediaRecorder(stream)
@@ -756,25 +970,32 @@ function cancelReply() {
       }
 
       mediaRecorder.onstop = async () => {
-        const blob = new Blob(chunks, { type: 'audio/webm' })
+        try {
+          const blob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' })
+          if (!blob.size) throw new Error('No audio was recorded. Please try again.')
 
-        const formData = new FormData()
-        formData.append('file', blob, 'audio.webm')
-        formData.append('eventId', eventId)
-        formData.append('chatId', chatId)
+          const formData = new FormData()
+          formData.append('file', blob, 'audio.webm')
+          formData.append('eventId', eventId)
+          formData.append('chatId', chatId)
 
-        const uploadRes = await fetch('/api/upload-message-media', {
-          method: 'POST',
-          body: formData,
-        })
-
-        if (uploadRes.ok) {
-          const { url, type } = await uploadRes.json()
-          await sendMessage(url, type)
-        }
-
-        if (streamRef.current) {
-          streamRef.current.getTracks().forEach(track => track.stop())
+          const uploadRes = await fetch('/api/upload-message-media', {
+            method: 'POST',
+            body: formData,
+          })
+          const result = await uploadRes.json() as { url?: string; type?: 'video' | 'audio'; error?: string }
+          if (!uploadRes.ok || !result.url || result.type !== 'audio') {
+            throw new Error(result.error || 'Could not upload this voice note. Please try again.')
+          }
+          if (!(await sendMessage(result.url, 'audio'))) {
+            throw new Error('Could not send this voice note. Please try again.')
+          }
+        } catch (error) {
+          console.error('Audio upload failed:', error)
+          setChatSendError(error instanceof Error ? error.message : 'Could not send this voice note.')
+        } finally {
+          stream.getTracks().forEach(track => track.stop())
+          if (streamRef.current === stream) streamRef.current = null
         }
       }
 
@@ -785,16 +1006,20 @@ function cancelReply() {
 
       recordingTimerRef.current = setInterval(() => {
         setRecordingTime(prev => {
-          if (prev >= 2) {
-            stopRecording()
-            return 3
+          const next = prev + 1
+          if (next >= 15) {
+            window.setTimeout(stopRecording, 0)
+            return 15
           }
-          return prev + 1
+          return next
         })
       }, 1000)
 
     } catch (error) {
       console.error('Audio recording error:', error)
+      recordingStream?.getTracks().forEach(track => track.stop())
+      if (streamRef.current === recordingStream) streamRef.current = null
+      setChatSendError(error instanceof Error ? error.message : 'Could not start audio recording.')
     }
   }
 
@@ -805,6 +1030,7 @@ function cancelReply() {
     }
     if (recordingTimerRef.current) {
       clearInterval(recordingTimerRef.current)
+      recordingTimerRef.current = null
     }
     setIsRecording(false)
     setRecordingType(null)
@@ -893,16 +1119,16 @@ function cancelReply() {
       {/* Broadcast popup */}
       {broadcastMsg && (
         <div className="fixed top-20 right-4 left-4 md:right-auto md:left-auto md:max-w-sm z-50">
-          <div className="bg-black/95 backdrop-blur-lg border border-purple-500/50 rounded-2xl shadow-2xl p-4">
+          <div className="bg-black/95 backdrop-blur-lg border border-red-500/40 rounded-2xl shadow-2xl p-4">
             <div className="flex items-start gap-3">
               <div className="shrink-0">
-                <div className="w-10 h-10 rounded-full bg-linear-to-r from-purple-600 to-pink-600 flex items-center justify-center">
-                  <Crown className="w-5 h-5 text-white" />
+                <div className="w-10 h-10 rounded-full bg-amber-400/15 flex items-center justify-center">
+                  <Crown className="w-5 h-5 text-amber-300" />
                 </div>
               </div>
               <div className="flex-1">
                 <div className="flex items-center justify-between">
-                  <p className="text-purple-400 font-bold text-sm">{broadcastMsg.sender_name}</p>
+                  <p className="text-red-300 font-bold text-sm">{broadcastMsg.sender_name}</p>
                   <p className="text-white/40 text-xs">{new Date(broadcastMsg.created_at).toLocaleTimeString()}</p>
                 </div>
                 <p className="text-white text-sm mt-1">{broadcastMsg.content}</p>
@@ -923,6 +1149,7 @@ function cancelReply() {
           <div className="space-y-2">
             <Button
               className="w-full justify-start"
+              disabled={!isLockedIn || chatClosed}
               onClick={() => {
                 setShowVideoOptions(false)
                 setChatVideoError(null)
@@ -964,7 +1191,7 @@ function cancelReply() {
             </Button>
             {!canUseDumpAndShop && (
               <p className="text-center text-xs text-muted-foreground">
-                Get all five candies the same color to unlock DUMP and SHOP.
+                Complete a Candy set to unlock DUMP and SHOP.
               </p>
             )}
           </div>
@@ -989,7 +1216,7 @@ function cancelReply() {
                   setBlockedPopupOpen(false)
                   router.push(`/show/${eventId}`)
                 }}
-                className="rounded-full bg-linear-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white"
+                className="rounded-full bg-red-600 text-white hover:bg-red-500"
               >
                 Back to chat list
               </Button>
@@ -1028,12 +1255,26 @@ function cancelReply() {
            <div className="flex-1 min-w-0">
              <h1 className="font-semibold text-foreground truncate">{partner?.username || 'Unknown'}</h1>
              <p className="text-xs text-muted-foreground">
-               {partner?.is_active && !partner?.last_seen
+                {partner?.event_role === 'ambassador'
+                  ? 'Ambassador'
+                  : partner?.is_active && !partner?.last_seen
                  ? 'Online'
                  : partner?.last_seen
                  ? `Last seen ${new Date(partner.last_seen).toLocaleTimeString()}`
                  : 'Offline'}
              </p>
+             {chat?.chat_kind === 'talking_stage' && chat.expires_at && (
+               <p className={`text-xs ${chatClosed ? 'text-destructive' : 'text-muted-foreground'}`} role="status">
+                 {chatClosed
+                   ? 'Talking Stage ended'
+                   : `Talking Stage · ${Math.floor((chatRemainingSeconds ?? 0) / 60)}:${String((chatRemainingSeconds ?? 0) % 60).padStart(2, '0')} left`}
+               </p>
+             )}
+             {isLockedIn && (
+               <p className="text-xs font-semibold text-emerald-600" role="status">
+                 LOCKED IN · CandySwap complete
+               </p>
+             )}
            </div>
 
           <DropdownMenu>
@@ -1057,6 +1298,20 @@ function cancelReply() {
           </DropdownMenu>
         </div>
       </header>
+
+      {levelUpNotice && (
+        <p className="shrink-0 border-b border-emerald-400/20 bg-emerald-400/10 px-3 py-2 text-center text-xs font-semibold text-emerald-200" role="status">
+          {levelUpNotice}
+        </p>
+      )}
+
+      {session && (
+        <CandyRainBanner
+          eventId={eventId}
+          eventUserId={session.eventUserId}
+          sessionToken={session.sessionToken}
+        />
+      )}
 
       {/* Report Dialog */}
       <Dialog open={showReportDialog} onOpenChange={setShowReportDialog}>
@@ -1112,6 +1367,60 @@ function cancelReply() {
 
          {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
+           {approvalState && partner && (
+             (approvalState.viewerRole === 'guest' && partner.event_role === 'ambassador')
+             || (approvalState.viewerRole === 'ambassador' && partner.event_role === 'guest')
+           ) && (
+             <div className="mx-auto w-full max-w-2xl rounded-xl border border-primary/25 bg-primary/5 p-3">
+               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                 <div className="flex items-start gap-2">
+                   <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                   <div>
+                     <p className="text-sm font-semibold">Event admission</p>
+                     <p className="text-xs text-muted-foreground">
+                       {approvalState.viewerRole === 'guest'
+                         ? approvalState.isApproved
+                           ? 'Your entry is approved.'
+                           : approvalState.request?.status === 'pending'
+                             ? 'Approval requested. Waiting for the Ambassador.'
+                             : 'Request approval from this Ambassador in this chat.'
+                         : partner.is_approved
+                           ? `${partner.username} is already approved.`
+                           : approvalState.request?.status === 'pending'
+                             ? `${partner.username} requested approval to join.`
+                             : 'No approval request is waiting.'}
+                     </p>
+                     {approvalError && (
+                       <p className="mt-1 text-xs text-destructive" role="alert">{approvalError}</p>
+                     )}
+                   </div>
+                 </div>
+                 {approvalState.viewerRole === 'guest' && !approvalState.isApproved && (
+                   <Button
+                     type="button"
+                     size="sm"
+                     disabled={isApprovalProcessing || approvalState.request?.status === 'pending'}
+                     onClick={() => void submitApprovalAction('request')}
+                   >
+                     {approvalState.request?.status === 'pending' ? 'Request sent' : 'Request approval'}
+                   </Button>
+                 )}
+                 {approvalState.viewerRole === 'ambassador'
+                   && !partner.is_approved
+                   && approvalState.request?.status === 'pending' && (
+                     <Button
+                       type="button"
+                       size="sm"
+                       disabled={isApprovalProcessing}
+                       onClick={() => void submitApprovalAction('approve')}
+                     >
+                       {isApprovalProcessing ? <Spinner className="mr-2 h-4 w-4" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
+                       Approve guest
+                     </Button>
+                   )}
+               </div>
+             </div>
+           )}
         {messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center p-8">
             <p className="text-muted-foreground">
@@ -1210,7 +1519,19 @@ function cancelReply() {
 
       {/* Input */}
       <div className="sticky bottom-0 bg-background border-t border-border/50 p-4">
-        {session && partner && chat && !candyGameComplete && (
+        {chatSendError && <p className="mb-2 text-sm text-destructive" role="alert">{chatSendError}</p>}
+        {chatClosed && (
+          <p className="mb-3 text-center text-sm text-muted-foreground" role="status">
+            This five-minute Talking Stage has ended.
+          </p>
+        )}
+        {isLockedIn && (
+          <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-center" role="status">
+            <p className="text-sm font-semibold text-emerald-800">You are Locked In</p>
+            <p className="mt-1 text-xs text-emerald-700">CandySwap is complete with this person. Voice and video are now unlocked.</p>
+          </div>
+        )}
+        {!chatClosed && isLockedIn === false && session && partner && chat && !candyGameComplete && (
           <CandyMatchGame
             chatId={chat.id}
             sessionToken={session.sessionToken}
@@ -1218,11 +1539,13 @@ function cancelReply() {
             hasQrFeedAccess={session.joinedViaQr === true}
             onOpenChat={(offerChatId) => router.push(`/show/${eventId}/chat/${offerChatId}`)}
             onCompletionChange={setCandyGameComplete}
+            onCreatorStatusChange={setIsCreator}
+            onLevelUp={handleCandyLevelUp}
           />
         )}
         {candyGameComplete && (
           <p className="mb-3 text-center text-xs text-emerald-400" role="status">
-            Candy game complete. DUMP and SHOP are available whenever you want to record.
+            Candy set complete! You earned +5 points and a new level.
           </p>
         )}
         {postNotice && (
@@ -1241,18 +1564,48 @@ function cancelReply() {
         )}
 
         <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="h-10 w-10 shrink-0"
-            onClick={() => setShowVideoOptions(true)}
-            title="Choose where to post a video"
-          >
-            <Video className="h-5 w-5" />
-          </Button>
+          {isLockedIn && (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="h-10 w-10 shrink-0"
+              onClick={() => setShowVideoOptions(true)}
+              title="Choose where to post a video"
+              disabled={chatClosed}
+              aria-label="Record or send a video"
+            >
+              <Video className="h-5 w-5" />
+            </Button>
+          )}
 
-          {/* Removed voice note (audio) + sticker picker buttons */}
+          {isLockedIn && (
+            <Button
+              type="button"
+              variant={isRecording && recordingType === 'audio' ? 'destructive' : 'outline'}
+              size="icon"
+              className="h-10 w-10 shrink-0"
+              onClick={() => {
+                if (isRecording && recordingType === 'audio') stopRecording()
+                else void startAudioRecording()
+              }}
+              disabled={chatClosed || (isRecording && recordingType === 'video')}
+              aria-label={isRecording && recordingType === 'audio' ? 'Stop and send voice note' : 'Record a voice note up to 15 seconds'}
+              title={isRecording && recordingType === 'audio' ? `Stop and send · ${recordingTime}s` : 'Voice note · up to 15 seconds'}
+            >
+              {isRecording && recordingType === 'audio' ? (
+                <>
+                  <Square className="mr-2 h-4 w-4" />
+                  Stop · {recordingTime}s
+                </>
+              ) : (
+                <>
+                  <Mic className="mr-2 h-4 w-4" />
+                  Voice · 15s
+                </>
+              )}
+            </Button>
+          )}
 
           <form onSubmit={handleTextSubmit} className="flex-1 flex gap-2">
             <Input
@@ -1262,11 +1615,12 @@ function cancelReply() {
               onChange={(e) => setNewMessage(e.target.value)}
               className="flex-1 bg-input"
               autoComplete="off"
+              disabled={chatClosed}
             />
             <Button
               type="submit"
               size="icon"
-              disabled={!newMessage.trim() || isSending}
+              disabled={!newMessage.trim() || isSending || chatClosed}
             >
               {isSending ? <Spinner className="h-4 w-4" /> : <Send className="h-4 w-4" />}
             </Button>

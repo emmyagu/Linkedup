@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
 import Image from 'next/image'
-import { ArrowRight, ArrowLeft, RefreshCw, UserCheck, MapPin, Copy, Check, KeyRound, Sparkles } from 'lucide-react'
+import { ArrowRight, ArrowLeft, RefreshCw, UserCheck, MapPin, Copy, Check, KeyRound, Sparkles, MessageCircle, Compass } from 'lucide-react'
 import { getLocalSession, setLocalSession, clearLocalSession } from '@/lib/utils/session'
 import { generateEventUsernameClient } from '@/lib/utils/generate-username'
 import { generateVibeKey } from '@/lib/utils/generate-vibe-key'
@@ -17,7 +17,7 @@ import { EventIdentityRequestError, requestEventIdentity } from '@/lib/utils/eve
 import { SelfieCapture } from '@/components/join/selfie-capture'
 import type { Event, EventUser, UserSession } from '@/lib/types'
 
-type Step = 'welcome' | 'code' | 'identity' | 'location' | 'selfie'
+type Step = 'welcome' | 'code' | 'entry' | 'identity' | 'location' | 'selfie'
 
 function getUserSession(eventUser: EventUser): UserSession {
   return {
@@ -34,13 +34,13 @@ function getUserSession(eventUser: EventUser): UserSession {
   }
 }
 
-export function JoinFlow() {
+export function JoinFlow({ entryToken }: { entryToken?: string }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const initialCode = searchParams.get('code') || ''
   const joinedViaQr = searchParams.get('source') === 'qr'
   
-  const [step, setStep] = useState<Step>(initialCode ? 'code' : 'welcome')
+  const [step, setStep] = useState<Step>(entryToken ? 'entry' : initialCode ? 'code' : 'welcome')
   const [entryIntent, setEntryIntent] = useState<'new' | 'rejoin'>('new')
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -48,6 +48,12 @@ export function JoinFlow() {
   // Event data
   const [eventCode, setEventCode] = useState(initialCode)
   const [event, setEvent] = useState<Event | null>(null)
+  const [admissionEntry, setAdmissionEntry] = useState<{
+    type: 'ambassador' | 'spot' | 'insider'
+    title: string
+    location: string
+    claimed: boolean
+  } | null>(null)
   
   // User data
   const [username, setUsername] = useState('')
@@ -63,7 +69,7 @@ export function JoinFlow() {
 
   // Auto-validate code from URL and check for existing session
   useEffect(() => {
-    if (initialCode) {
+    if (initialCode && !entryToken) {
       // First check if there's an existing session for this event
       const existingSession = getLocalSession()
       
@@ -75,12 +81,130 @@ export function JoinFlow() {
         validateCode(initialCode)
       }
     }
-  }, [initialCode])
+  }, [initialCode, entryToken])
+
+  useEffect(() => {
+    if (!entryToken) return
+    const admissionToken = entryToken
+    let cancelled = false
+
+    async function validateAdmissionEntry() {
+      setStep('entry')
+      setIsLoading(true)
+      setError(null)
+
+      try {
+        const startResponse = await fetch('/api/events/auto-start', { method: 'POST' })
+        if (!startResponse.ok) {
+          throw new Error('Could not check the scheduled event start. Please try again.')
+        }
+        const response = await fetch(`/api/events/admission/entry/${encodeURIComponent(admissionToken)}`, {
+          cache: 'no-store',
+        })
+        const payload = await response.json() as {
+          error?: string
+          type?: 'ambassador' | 'spot' | 'insider'
+          title?: string
+          location?: string
+          claimed?: boolean
+          event?: Event
+        }
+        if (!response.ok || !payload.event || !payload.type) {
+          throw new Error(payload.error || 'This admission link is not available.')
+        }
+        if (cancelled) return
+
+        const entry = {
+          type: payload.type,
+          title: payload.title || '',
+          location: payload.location || '',
+          claimed: payload.claimed === true,
+        }
+        setEvent(payload.event)
+        setEventCode(payload.event.event_code)
+        setAdmissionEntry(entry)
+        setUsername(generateEventUsernameClient(payload.event.show_name))
+        setVibeKey(generateVibeKey())
+
+        const existingSession = getLocalSession()
+        if (entry.type === 'ambassador' && entry.claimed && existingSession?.eventId !== payload.event.id) {
+          setError('This ambassador invite has already been claimed.')
+          return
+        }
+
+        if (existingSession?.eventId === payload.event.id) {
+          const claimResponse = await fetch('/api/events/admission/claim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              eventId: payload.event.id,
+              eventUserId: existingSession.eventUserId,
+              sessionToken: existingSession.sessionToken,
+              entryToken: admissionToken,
+            }),
+            cache: 'no-store',
+          })
+          const claimPayload = await claimResponse.json() as { user?: EventUser; error?: string }
+          if (claimResponse.ok && claimPayload.user) {
+            setLocalSession(getUserSession(claimPayload.user))
+            router.push(`/show/${payload.event.id}`)
+            return
+          }
+          if (claimResponse.status !== 401) {
+            throw new Error(claimPayload.error || 'Could not use this admission link.')
+          }
+        }
+
+        setStep('identity')
+      } catch (entryError) {
+        if (cancelled) return
+        setError(entryError instanceof Error ? entryError.message : 'Could not verify this admission link.')
+        setStep('entry')
+      } finally {
+        if (!cancelled) setIsLoading(false)
+      }
+    }
+
+    void validateAdmissionEntry()
+    return () => {
+      cancelled = true
+    }
+  }, [entryToken, router])
+
+  async function applyAdmissionEntry(user: EventUser): Promise<EventUser> {
+    if (!entryToken || !event) return user
+    const response = await fetch('/api/events/admission/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventId: event.id,
+        eventUserId: user.id,
+        sessionToken: user.session_token,
+        entryToken,
+      }),
+      cache: 'no-store',
+    })
+    const payload = await response.json() as { user?: EventUser; error?: string }
+    if (!response.ok || !payload.user) {
+      throw new EventIdentityRequestError(payload.error || 'Could not use this admission link.', response.status)
+    }
+    return payload.user
+  }
 
   // Check if existing session is valid for this event
   async function validateAndRejoin(code: string, existingSession: UserSession) {
     setIsLoading(true)
     setError(null)
+
+    try {
+      const startResponse = await fetch('/api/events/auto-start', { method: 'POST' })
+      if (!startResponse.ok) throw new Error('Could not check the scheduled event start.')
+    } catch (startError) {
+      console.error('Could not start due CampusConnect events:', startError)
+      setError(startError instanceof Error ? startError.message : 'Could not check the scheduled event start.')
+      setIsLoading(false)
+      return
+    }
 
     const supabase = createClient()
     
@@ -208,6 +332,15 @@ export function JoinFlow() {
       }
     }
 
+    try {
+      existingUser = await applyAdmissionEntry(existingUser)
+    } catch (admissionError) {
+      console.error('Could not apply event admission link to existing account:', admissionError)
+      setError(admissionError instanceof Error ? admissionError.message : 'Could not use this admission link.')
+      setIsLoading(false)
+      return true
+    }
+
     const savedSession = getLocalSession()
     if (savedSession?.eventUserId === existingUser.id) {
       existingUser.vibe_key = savedSession.vibeKey
@@ -260,6 +393,15 @@ export function JoinFlow() {
       }
     }
 
+    try {
+      existingUser = await applyAdmissionEntry(existingUser)
+    } catch (admissionError) {
+      console.error('Could not apply event admission link to saved account:', admissionError)
+      setError(admissionError instanceof Error ? admissionError.message : 'Could not use this admission link.')
+      setIsLoading(false)
+      return true
+    }
+
     setLocalSession(getUserSession({ ...existingUser, vibe_key: session.vibeKey }))
     setIsLoading(false)
     router.push(`/show/${event.id}`)
@@ -270,11 +412,14 @@ export function JoinFlow() {
     setIsLoading(true)
     setError(null)
 
-    // Try to auto-start any upcoming events first
     try {
-      await fetch('/api/events/auto-start', { method: 'POST' })
-    } catch {
-      // Silently fail
+      const startResponse = await fetch('/api/events/auto-start', { method: 'POST' })
+      if (!startResponse.ok) throw new Error('Could not check the scheduled event start.')
+    } catch (startError) {
+      console.error('Could not start due CampusConnect events:', startError)
+      setError(startError instanceof Error ? startError.message : 'Could not check the scheduled event start.')
+      setIsLoading(false)
+      return
     }
     
     const supabase = createClient()
@@ -373,6 +518,15 @@ export function JoinFlow() {
       return
     }
 
+    try {
+      existingUser = await applyAdmissionEntry(existingUser)
+    } catch (admissionError) {
+      console.error('Could not apply event admission link to rejoined account:', admissionError)
+      setError(admissionError instanceof Error ? admissionError.message : 'Could not use this admission link.')
+      setIsLoading(false)
+      return
+    }
+
     // Restore session
     setLocalSession(getUserSession(existingUser))
     
@@ -380,6 +534,12 @@ export function JoinFlow() {
   }
 
   function proceedToLocation() {
+    if (admissionEntry) {
+      setSelectedLocation(admissionEntry.location)
+      setStep('selfie')
+      return
+    }
+
     // If event has multiple locations, show location selection
     const eventLocations = event?.locations?.length ? event.locations : event?.location ? [event.location] : []
     if (eventLocations.length > 1) {
@@ -449,6 +609,7 @@ export function JoinFlow() {
           joinedViaQr,
           location: selectedLocation,
           authUserId: authUser?.id ?? null,
+          entryToken,
         })
       } catch (joinError) {
         if (
@@ -478,6 +639,29 @@ export function JoinFlow() {
   }
 
   // Render steps
+  if (step === 'entry') {
+    return (
+      <main className="min-h-dvh flex items-center justify-center bg-[#08020f] p-4 text-white">
+        <Card className="w-full max-w-md border-white/10 bg-[#12091b]">
+          <CardHeader className="text-center">
+            <CardTitle>{isLoading ? 'Checking admission link' : 'Admission link unavailable'}</CardTitle>
+            <CardDescription className="text-white/65">
+              {isLoading ? 'Verifying the event and your access.' : error || 'This link cannot be used right now.'}
+            </CardDescription>
+          </CardHeader>
+          {!isLoading && (
+            <CardContent>
+              <Button className="w-full" onClick={() => router.replace('/')}>
+                <ArrowLeft className="mr-2 h-4 w-4" />
+                Back
+              </Button>
+            </CardContent>
+          )}
+        </Card>
+      </main>
+    )
+  }
+
   if (step === 'welcome') {
     return (
       <main className="min-h-dvh bg-[#08020f] px-4 py-5 text-white">
@@ -631,150 +815,196 @@ export function JoinFlow() {
 
   if (step === 'identity') {
     return (
-      <main className="min-h-dvh bg-[#08020f] px-4 py-2 text-white">
-        <div className="mx-auto w-full max-w-md space-y-2.5">
-          <div className="space-y-1 text-center">
-            <p className="text-xs text-white/60">Joining</p>
-            <h1 className="text-xl font-bold">{event?.show_name}</h1>
-            <p className="font-mono text-xs text-fuchsia-500">{event?.event_code}</p>
-            {event?.location && (
-              <p className="flex items-center justify-center gap-1.5 text-xs text-white/60">
-                <MapPin className="h-3.5 w-3.5 shrink-0" />
-                <span>{event.location}</span>
-              </p>
-            )}
+      <main className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-[#05020b] px-5 py-8 text-white">
+        <div className="pointer-events-none absolute -left-32 top-12 h-80 w-80 rounded-full bg-fuchsia-700/20 blur-[100px]" />
+        <div className="pointer-events-none absolute -right-32 bottom-0 h-96 w-96 rounded-full bg-violet-700/20 blur-[110px]" />
+        <div className="relative z-10 mx-auto flex w-full max-w-md flex-col items-center text-center">
+          <div className="flex items-center gap-2.5 self-start">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-fuchsia-500 to-violet-700 shadow-[0_0_24px_rgba(192,38,211,0.5)]">
+              <Sparkles className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 max-w-[calc(100%-3rem)] truncate text-lg font-semibold tracking-tight">
+              {event?.show_name || 'Your Event'}
+            </span>
           </div>
 
-          <div className="flex justify-center">
-            <div className="flex rounded-full bg-[#211b27] p-1 text-sm font-medium">
-              <button
-                type="button"
-                onClick={() => setEntryIntent('new')}
-                aria-pressed={entryIntent === 'new'}
-                className={`rounded-full px-6 py-2 transition-colors ${entryIntent === 'new' ? 'bg-[#a000f5] text-white' : 'text-white/60'}`}
-              >
-                I am new
-              </button>
-              <button
-                type="button"
-                onClick={() => setEntryIntent('rejoin')}
-                aria-pressed={entryIntent === 'rejoin'}
-                className={`rounded-full px-6 py-2 transition-colors ${entryIntent === 'rejoin' ? 'bg-[#a000f5] text-white' : 'text-white/60'}`}
-              >
-                I am back
-              </button>
+          <div className="relative mt-5 h-56 w-full max-w-sm sm:h-64" aria-hidden="true">
+            <div className="absolute left-1/2 top-1/2 h-44 w-64 -translate-x-1/2 -translate-y-1/2 rotate-[-8deg] rounded-[45%] border border-fuchsia-400/30 bg-gradient-to-br from-fuchsia-600/30 via-violet-700/20 to-transparent shadow-[0_0_60px_rgba(168,85,247,0.45)]" />
+            <div className="absolute left-1/2 top-1/2 h-36 w-72 -translate-x-1/2 -translate-y-1/2 rotate-[8deg] rounded-[45%] border border-violet-400/25 bg-gradient-to-r from-violet-600/15 via-fuchsia-500/25 to-transparent" />
+            <div className="absolute left-[8%] top-[25%] h-20 w-20 rotate-[-12deg] overflow-hidden rounded-[26px] border-2 border-fuchsia-200/70 bg-violet-950 shadow-[0_0_28px_rgba(217,70,239,0.5)]">
+              <Image src="/bg2.png" alt="" fill sizes="80px" className="object-cover" />
             </div>
+            <div className="absolute right-[8%] top-[20%] h-24 w-24 rotate-[10deg] overflow-hidden rounded-[30px] border-2 border-violet-200/70 bg-violet-950 shadow-[0_0_28px_rgba(139,92,246,0.55)]">
+              <Image src="/bg3.png" alt="" fill sizes="96px" className="object-cover" />
+            </div>
+            <div className="absolute bottom-[5%] left-1/2 h-[100px] w-[100px] -translate-x-1/2 rotate-[-3deg] overflow-hidden rounded-[32px] border-2 border-fuchsia-200/80 bg-violet-950 shadow-[0_0_32px_rgba(217,70,239,0.65)]">
+              <Image src="/bg1.png" alt="" fill sizes="100px" className="object-cover" />
+            </div>
+            <div className="absolute left-0 top-[23%] flex items-center gap-1.5 rounded-full border border-fuchsia-300/25 bg-[#170a2a]/90 px-2.5 py-1 text-[10px] font-medium shadow-lg shadow-fuchsia-950/40">
+              <MapPin className="h-3 w-3 text-fuchsia-300" />
+              Near you
+            </div>
+            <div className="absolute right-0 top-[27%] flex items-center gap-1.5 rounded-full border border-fuchsia-300/25 bg-[#170a2a]/90 px-2.5 py-1 text-[10px] font-medium shadow-lg shadow-fuchsia-950/40">
+              <MessageCircle className="h-3 w-3 text-fuchsia-300" />
+              Chat
+            </div>
+            <div className="absolute bottom-[9%] right-[8%] flex items-center gap-1.5 rounded-full border border-fuchsia-300/25 bg-[#170a2a]/90 px-2.5 py-1 text-[10px] font-medium shadow-lg shadow-fuchsia-950/40">
+              <Compass className="h-3 w-3 text-fuchsia-300" />
+              Explore
+            </div>
+            <Sparkles className="absolute left-1/2 top-[12%] h-4 w-4 -translate-x-1/2 text-fuchsia-200" />
           </div>
+
+          <h1 className="mt-1 max-w-full break-words text-[clamp(2rem,8vw,3rem)] font-medium leading-[1.05] tracking-tight">
+            Welcome to
+            <span className="block bg-gradient-to-r from-fuchsia-200 via-fuchsia-500 to-violet-400 bg-clip-text font-bold text-transparent">
+              {event?.show_name || 'Your Event'}
+            </span>
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-white/65 sm:text-base">
+            SWAP - MEET - TALK
+            <br />
+            For Free
+          </p>
+
+          {event && (
+            <div className="mt-4 flex max-w-full items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-white/65">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-fuchsia-300" />
+              <span className="truncate">
+                Joining {event.show_name}
+                {(admissionEntry?.location || event.location) ? ` · ${admissionEntry?.location || event.location}` : ''}
+              </span>
+            </div>
+          )}
 
           {entryIntent === 'new' ? (
-            <section className="rounded-2xl border border-purple-300/10 bg-gradient-to-br from-[#4c087f]/90 to-[#260a48]/95 p-3.5 shadow-xl shadow-purple-950/20">
-            <h2 className="text-2xl font-bold tracking-tight">I am new</h2>
-            <p className="text-sm text-purple-100/75">Tap to join event</p>
+            <div className="mt-6 w-full max-w-[320px]">
+              {error && <p className="mb-3 text-sm text-red-300" role="alert">{error}</p>}
+              <Button
+                onClick={() => {
+                  setEntryIntent('new')
+                  proceedToLocation()
+                }}
+                className="h-14 w-full rounded-full border border-fuchsia-200/25 bg-gradient-to-r from-[#b900ff] via-[#a100f5] to-[#7900e8] text-base font-semibold text-white shadow-[0_0_34px_rgba(177,0,255,0.5)] transition hover:brightness-110"
+                disabled={isLoading}
+              >
+                {isLoading ? <Spinner className="mr-2" /> : null}
+                Join in as Guest
+                {!isLoading && (
+                  <span className="ml-auto flex h-8 w-8 items-center justify-center rounded-full bg-white/15">
+                    <ArrowRight className="h-4 w-4" />
+                  </span>
+                )}
+              </Button>
+              <p className="mt-3 text-[10px] tracking-wide text-white/40">
+                Get approved inside <span className="px-1 text-fuchsia-300">·</span> Me <span className="px-1 text-fuchsia-300">›</span> Get Approved
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null)
+                  setEntryIntent('rejoin')
+                }}
+                className="mt-5 text-xs text-white/55 underline decoration-white/25 underline-offset-4 transition hover:text-white"
+              >
+                Already joined? Rejoin
+              </button>
 
-            <details className="mt-2 rounded-xl border border-white/10 bg-black/15 p-2.5">
-              <summary className="cursor-pointer text-xs font-medium text-purple-100">
-                View identity and save instructions
-              </summary>
-              <div className="mt-2">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs text-purple-100/65">Your username</p>
-                    <p className="truncate text-sm font-semibold">{username}</p>
+              <details className="mt-4 rounded-xl border border-white/10 bg-white/[0.035] p-3 text-left">
+                <summary className="cursor-pointer text-xs font-medium text-white/75">
+                  View identity and save instructions
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs text-white/45">Your username</p>
+                      <p className="truncate text-sm font-semibold">{username}</p>
+                    </div>
+                    <Button type="button" variant="ghost" size="sm" onClick={regenerateIdentity} className="shrink-0 text-white/75 hover:bg-white/10 hover:text-white">
+                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                      Regenerate
+                    </Button>
                   </div>
-                  <Button type="button" variant="ghost" size="sm" onClick={regenerateIdentity} className="shrink-0 text-purple-100 hover:bg-white/10 hover:text-white">
-                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                    Regenerate
-                  </Button>
-                </div>
-                <div className="mt-2 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs text-purple-100/65">Your Vibe Key</p>
-                    <p className="font-mono text-sm font-semibold text-fuchsia-300">{vibeKey}</p>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs text-white/45">Your Vibe Key</p>
+                      <p className="font-mono text-sm font-semibold text-fuchsia-300">{vibeKey}</p>
+                    </div>
+                    <Button type="button" variant="ghost" size="sm" onClick={copyRejoinDetails} className="shrink-0 text-white/75 hover:bg-white/10 hover:text-white">
+                      {rejoinDetailsCopied ? <Check className="mr-1.5 h-4 w-4" /> : <Copy className="mr-1.5 h-4 w-4" />}
+                      {rejoinDetailsCopied ? 'Copied' : 'Copy details'}
+                    </Button>
                   </div>
-                  <Button type="button" variant="ghost" size="sm" onClick={copyRejoinDetails} className="shrink-0 text-purple-100 hover:bg-white/10 hover:text-white">
-                    {rejoinDetailsCopied ? <Check className="mr-1.5 h-4 w-4" /> : <Copy className="mr-1.5 h-4 w-4" />}
-                    {rejoinDetailsCopied ? 'Copied' : 'Copy details'}
-                  </Button>
+                  <p className="text-xs leading-relaxed text-white/45">
+                    Keep your event code and Vibe Key to rejoin on another device. Your browser saves this profile after you join.
+                  </p>
                 </div>
-                <p className="mt-2 text-xs leading-relaxed text-purple-100/65">
-                  Keep your event code and Vibe Key to rejoin on another device. Your browser saves this profile after you join.
-                </p>
-              </div>
-            </details>
-            {error && (
-              <p className="mt-2 text-center text-sm text-red-200">{error}</p>
-            )}
-            <Button
-              onClick={() => {
-                setEntryIntent('new')
-                proceedToLocation()
-              }}
-              className="mt-2.5 h-9 w-full rounded-full bg-gradient-to-r from-[#bd00ff] to-[#8200ee] text-base font-semibold text-white hover:brightness-110"
-              disabled={isLoading}
-            >
-              {isLoading ? <Spinner className="mr-2" /> : null}
-              Join Event
-              {!isLoading && <ArrowRight className="ml-auto h-4 w-4" />}
-            </Button>
-            </section>
+              </details>
+            </div>
           ) : (
-            <section className="rounded-2xl border border-white/10 bg-[#0b0611] p-3.5">
-            <h2 className="text-2xl font-bold tracking-tight">I am back</h2>
-            <p className="text-sm text-purple-100/75">Continue with my vibe key</p>
-            <form
-              onSubmit={(formEvent) => {
-                setEntryIntent('rejoin')
-                handleRejoin(formEvent)
-              }}
-              className="mt-2 space-y-2"
-            >
-              <div className="space-y-1.5">
-                <Label htmlFor="rejoin-vibe" className="text-xs font-medium text-white">Vibe Key</Label>
-                <Input
-                  id="rejoin-vibe"
-                  placeholder="ENTER YOUR VIBE KEY"
-                  value={rejoinVibeKey}
-                  onChange={(e) => {
-                    setRejoinVibeKey(e.target.value.toUpperCase())
-                    setVibeKeyAmbiguous(false)
-                    setRejoinUsername('')
-                  }}
-                  className="h-8 rounded-xl border-white/10 bg-[#100c15] font-mono uppercase placeholder:text-white/40"
-                  maxLength={10}
-                />
-              </div>
-              {vibeKeyAmbiguous && (
+            <section className="mt-6 w-full max-w-sm rounded-3xl border border-white/10 bg-[#10071a]/90 p-5 text-left shadow-2xl shadow-fuchsia-950/25 backdrop-blur">
+              <h2 className="text-xl font-semibold">Welcome back</h2>
+              <p className="mt-1 text-sm text-white/55">Continue with your Vibe Key.</p>
+              <form
+                onSubmit={(formEvent) => {
+                  setEntryIntent('rejoin')
+                  handleRejoin(formEvent)
+                }}
+                className="mt-4 space-y-3"
+              >
                 <div className="space-y-1.5">
-                  <Label htmlFor="rejoin-username" className="text-xs font-medium text-white">
-                    Username (to distinguish matching profiles)
-                  </Label>
+                  <Label htmlFor="rejoin-vibe" className="text-xs font-medium text-white/75">Vibe Key</Label>
                   <Input
-                    id="rejoin-username"
-                    placeholder="Your previous username"
-                    value={rejoinUsername}
-                    onChange={(e) => setRejoinUsername(e.target.value)}
-                    className="h-8 rounded-xl border-white/10 bg-[#100c15]"
-                    required
+                    id="rejoin-vibe"
+                    placeholder="ENTER YOUR VIBE KEY"
+                    value={rejoinVibeKey}
+                    onChange={(e) => {
+                      setRejoinVibeKey(e.target.value.toUpperCase())
+                      setVibeKeyAmbiguous(false)
+                      setRejoinUsername('')
+                    }}
+                    className="h-10 rounded-xl border-white/10 bg-[#09040f] font-mono uppercase placeholder:text-white/35"
+                    maxLength={10}
                   />
                 </div>
-              )}
-              {error && (
-                <p className="text-center text-sm text-red-300">{error}</p>
-              )}
-              <Button type="submit" className="h-9 w-full rounded-xl bg-[#8700c9] text-white hover:bg-[#9d00e8]" disabled={isLoading}>
-                {isLoading ? <Spinner className="mr-2" /> : <UserCheck className="mr-2 h-4 w-4" />}
-                Rejoin Event
-              </Button>
-            </form>
+                {vibeKeyAmbiguous && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="rejoin-username" className="text-xs font-medium text-white/75">
+                      Username (to distinguish matching profiles)
+                    </Label>
+                    <Input
+                      id="rejoin-username"
+                      placeholder="Your previous username"
+                      value={rejoinUsername}
+                      onChange={(e) => setRejoinUsername(e.target.value)}
+                      className="h-10 rounded-xl border-white/10 bg-[#09040f]"
+                      required
+                    />
+                  </div>
+                )}
+                {error && <p className="text-center text-sm text-red-300" role="alert">{error}</p>}
+                <Button type="submit" className="h-11 w-full rounded-full bg-gradient-to-r from-[#b900ff] to-[#7900e8] text-white hover:brightness-110" disabled={isLoading}>
+                  {isLoading ? <Spinner className="mr-2" /> : <UserCheck className="mr-2 h-4 w-4" />}
+                  Rejoin Event
+                </Button>
+              </form>
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null)
+                  setEntryIntent('new')
+                }}
+                className="mt-4 w-full text-center text-xs text-white/55 transition hover:text-white"
+              >
+                Back to guest entry
+              </button>
             </section>
           )}
 
-          <div className="text-center">
-            <Button variant="ghost" className="text-muted-foreground" onClick={() => setStep('code')}>
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              Back
-            </Button>
-          </div>
+          <Button variant="ghost" className="mt-3 text-white/45 hover:bg-white/5 hover:text-white" onClick={() => setStep('code')}>
+            <ArrowLeft className="mr-2 h-4 w-4" />
+            Back
+          </Button>
         </div>
       </main>
     )
