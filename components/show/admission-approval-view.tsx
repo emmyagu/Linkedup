@@ -135,7 +135,7 @@ export function AdmissionApprovalView({
                     : 'text-white/55 hover:bg-white/[0.05] hover:text-white'
                 }`}
               >
-                AMBASSADORS
+                ADMINS
               </Button>
               <Button
                 type="button"

@@ -112,7 +112,6 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
   const notificationPermissionRef = useRef(notificationPermission)
 
   const [broadcastMessages, setBroadcastMessages] = useState<BroadcastMessage[]>([])
-  const currentUserIsCreator = Boolean(currentUser.candy_completed_at)
 
   useEffect(() => {
     notificationPermissionRef.current = notificationPermission
@@ -927,14 +926,6 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
           <h1 className="max-w-full truncate text-center text-xs font-extrabold uppercase tracking-[0.2em] text-emerald-300 sm:text-sm">
             {event.show_name}
           </h1>
-          {event.location && (
-            <p className="mt-0.5 flex max-w-full items-center gap-1 text-center text-[9px] text-white/50">
-              <MapPin className="h-3 w-3 shrink-0" />
-              <span className="truncate">
-                {event.locations && event.locations.length > 1 ? event.locations.join(' · ') : event.location}
-              </span>
-            </p>
-          )}
           <div className="relative mt-2 flex items-center justify-center">
             <div className="z-10 flex items-center justify-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/5 px-3 py-1.5 text-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.08)]">
               <Clock className="h-3.5 w-3.5" />
@@ -966,43 +957,6 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-1 border-t border-white/5 px-2 py-2 sm:gap-2 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2 max-[320px]:gap-1">
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowMe(false)
-                  setShowProfileDialog(true)
-                }}
-                aria-label={`Open ${currentUser.username}'s profile`}
-                className="block rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
-              >
-                <SelfieImage
-                  src={currentUser.selfie_url}
-                  alt={currentUser.username}
-                  className="h-7 w-7 rounded-full object-cover ring-2 ring-emerald-400/60 sm:h-8 sm:w-8 max-[320px]:h-6 max-[320px]:w-6"
-                  fallbackClassName="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-linear-to-br from-primary/20 to-secondary/20 ring-2 ring-emerald-400/60 sm:h-8 sm:w-8 max-[320px]:h-6 max-[320px]:w-6"
-                />
-              </button>
-              {currentUserIsCreator && (
-                <Candy className="absolute -top-2 left-1/2 h-3.5 w-3.5 -translate-x-1/2 text-emerald-300 drop-shadow-[0_0_6px_rgba(16,185,129,0.95)]" />
-              )}
-            </div>
-            <p className="w-fit min-w-[4rem] max-w-[40vw] shrink-0 break-words text-sm font-semibold text-foreground max-[320px]:min-w-0 max-[320px]:max-w-[24vw] max-[320px]:text-xs" title={currentUser.username}>
-              {currentUser.username}
-            </p>
-          </div>
-
-        </div>
-        {event.locations && event.locations.length > 1 && currentUser.location && (
-          <div className="flex justify-end px-4 pb-3">
-            <div className="flex items-center gap-1 rounded-full bg-emerald-400/10 px-2 py-1 text-xs font-medium text-emerald-300">
-              <MapPin className="h-3 w-3" />
-              <span>{currentUser.location}</span>
-            </div>
-          </div>
-        )}
       </header>
       )}
 

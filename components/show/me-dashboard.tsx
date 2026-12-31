@@ -9,6 +9,7 @@ import {
   Coins,
   Copy,
   Crown,
+  Lock,
   Link2,
   LoaderCircle,
   MapPin,
@@ -35,6 +36,11 @@ type StoreItem = {
   name: string
   price: string
   photoUrl: string
+}
+
+type AdminProfile = {
+  title: string
+  location: string
 }
 
 export function MeDashboard({
@@ -74,6 +80,8 @@ export function MeDashboard({
   const [passLinkError, setPassLinkError] = useState<string | null>(null)
   const [busyItemId, setBusyItemId] = useState<string | null>(null)
   const [isDeletingMood, setIsDeletingMood] = useState(false)
+  const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null)
+  const [adminProfileError, setAdminProfileError] = useState<string | null>(null)
 
   const isApproved = user.is_approved === true && user.guest_state === 'approved'
   const isCreator = Boolean(user.candy_completed_at)
@@ -120,6 +128,56 @@ export function MeDashboard({
   useEffect(() => {
     void loadContent()
   }, [loadContent])
+
+  useEffect(() => {
+    if (user.event_role !== 'ambassador') {
+      setAdminProfile(null)
+      setAdminProfileError(null)
+      return
+    }
+
+    let cancelled = false
+
+    async function loadAdminProfile() {
+      try {
+        const response = await fetch('/api/events/admission/directory', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventId: event.id,
+            eventUserId: session.eventUserId,
+            sessionToken: session.sessionToken,
+          }),
+          cache: 'no-store',
+        })
+        const payload = await response.json() as {
+          ambassadors?: Array<{ id: string; title: string; location: string }>
+          error?: string
+        }
+        if (!response.ok) {
+          throw new Error(payload.error || 'Could not load your admin title and location.')
+        }
+
+        const entry = payload.ambassadors?.find((ambassador) => ambassador.id === user.id)
+        if (!entry) throw new Error('Your admin title and location could not be found.')
+        if (!cancelled) {
+          setAdminProfile({ title: entry.title, location: entry.location })
+          setAdminProfileError(null)
+        }
+      } catch (loadError) {
+        if (cancelled) return
+        console.error('Could not load admin profile details:', loadError)
+        setAdminProfileError(
+          loadError instanceof Error ? loadError.message : 'Could not load your admin title and location.',
+        )
+      }
+    }
+
+    void loadAdminProfile()
+    return () => {
+      cancelled = true
+    }
+  }, [event.id, session.eventUserId, session.sessionToken, user.event_role, user.id])
 
   useEffect(() => {
     if (!cooldownUntil && !passLinkExpiresAt) return
@@ -287,12 +345,17 @@ export function MeDashboard({
             </button>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <h2 className="truncate text-base font-bold">{user.username}</h2>
-                {isApproved && <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-300" />}
+                <h2 className="truncate text-base font-bold">{adminProfile?.title ?? user.username}</h2>
+                {!adminProfile && isApproved && <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-300" />}
               </div>
               <p className="mt-1 truncate text-[10px] text-emerald-200">
-                {isApproved ? 'Approved Student' : hasStay ? 'GUEST · STAY' : 'GUEST'}
-                {user.location ? ` — ${user.location}` : ''}
+                {adminProfile
+                  ? adminProfile.location
+                  : isApproved
+                    ? 'APPROVED'
+                    : hasStay
+                      ? 'STAY'
+                      : 'GUEST'}
               </p>
               <p className="mt-1 flex items-center gap-1 truncate text-[10px] text-white/45">
                 <MapPin className="h-3 w-3 shrink-0" />
@@ -302,6 +365,9 @@ export function MeDashboard({
                 <p className="mt-1 text-[9px] text-emerald-200/75">
                   {user.stay_gifts_remaining ?? 0} STAY to give
                 </p>
+              )}
+              {adminProfileError && (
+                <p className="mt-1 text-[9px] text-red-300" role="alert">{adminProfileError}</p>
               )}
             </div>
             <button
@@ -351,6 +417,7 @@ export function MeDashboard({
               <audio controls preload="none" src={mood.audioUrl} className="h-8 w-full" aria-label="Your MOOD voice note" />
               <div className="grid grid-cols-2 gap-2">
                 <Button type="button" size="sm" onClick={onOpenMood} disabled={!isCreator} className="h-8 text-[10px]">
+                  {!isCreator && <Lock className="mr-1 h-3 w-3" />}
                   SWING MOOD
                 </Button>
                 <Button type="button" size="sm" variant="outline" onClick={() => void removeMood()} disabled={isDeletingMood} className="h-8 border-red-400/20 text-[10px] text-red-300 hover:bg-red-400/10">
@@ -363,6 +430,7 @@ export function MeDashboard({
             <div className="flex items-center justify-between gap-2">
               <p className="text-[10px] text-white/45">No MOOD recorded yet.</p>
               <Button type="button" size="sm" onClick={onOpenMood} disabled={!isCreator} className="h-8 text-[10px]">
+                {!isCreator && <Lock className="mr-1 h-3 w-3" />}
                 Record MOOD
               </Button>
             </div>
@@ -408,6 +476,7 @@ export function MeDashboard({
                 ))}
               </div>
               <Button type="button" size="sm" variant="outline" onClick={onOpenStore} disabled={!isCreator} className="mt-2 h-8 w-full text-[10px]">
+                {!isCreator && <Lock className="mr-1 h-3 w-3" />}
                 FRONT STORE
               </Button>
             </>
@@ -415,6 +484,7 @@ export function MeDashboard({
             <div className="flex items-center justify-between gap-2">
               <p className="text-[10px] text-white/45">Your STORE is empty.</p>
               <Button type="button" size="sm" variant="outline" onClick={onOpenStore} disabled={!isCreator} className="h-8 text-[10px]">
+                {!isCreator && <Lock className="mr-1 h-3 w-3" />}
                 Add an item
               </Button>
             </div>
@@ -472,18 +542,36 @@ export function MeDashboard({
         </section>
 
         <div className="grid grid-cols-2 gap-2">
-          <button type="button" onClick={onOpenCrown} className="flex min-h-14 items-center gap-2 rounded-xl border border-amber-300/15 bg-[#111518] px-3 text-left hover:border-amber-300/35">
-            <Crown className="h-5 w-5 shrink-0 text-amber-300" />
+          <button
+            type="button"
+            onClick={onOpenCrown}
+            disabled={!isApproved}
+            className="flex min-h-14 items-center gap-2 rounded-xl border border-amber-300/15 bg-[#111518] px-3 text-left hover:border-amber-300/35 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isApproved
+              ? <Crown className="h-5 w-5 shrink-0 text-amber-300" />
+              : <Lock className="h-5 w-5 shrink-0 text-amber-300" />}
             <span>
               <span className="block text-[10px] font-bold">CROWN</span>
-              <span className="block text-[9px] text-white/45">View the live race</span>
+              <span className="block text-[9px] text-white/45">
+                {isApproved ? 'View the live race' : 'Unlock after approval'}
+              </span>
             </span>
           </button>
-          <button type="button" onClick={onOpenSquad} className="flex min-h-14 items-center gap-2 rounded-xl border border-emerald-300/15 bg-[#111518] px-3 text-left hover:border-emerald-300/35">
-            <Users className="h-5 w-5 shrink-0 text-emerald-300" />
+          <button
+            type="button"
+            onClick={onOpenSquad}
+            disabled={!isApproved}
+            className="flex min-h-14 items-center gap-2 rounded-xl border border-emerald-300/15 bg-[#111518] px-3 text-left hover:border-emerald-300/35 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isApproved
+              ? <Users className="h-5 w-5 shrink-0 text-emerald-300" />
+              : <Lock className="h-5 w-5 shrink-0 text-emerald-300" />}
             <span>
               <span className="block text-[10px] font-bold">SQUAD · {squadCount}</span>
-              <span className="block text-[9px] text-white/45">Your chats</span>
+              <span className="block text-[9px] text-white/45">
+                {isApproved ? 'Your chats' : 'Unlock after approval'}
+              </span>
             </span>
           </button>
         </div>

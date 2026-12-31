@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
-import { Check, Copy, Link2, MapPin, QrCode, Share2, ShieldCheck, Users } from 'lucide-react'
+import { Check, Copy, Download, Link2, MapPin, QrCode, Share2, ShieldCheck, Users } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 
 type LinkEntry = {
@@ -29,6 +29,16 @@ type AdmissionRecords = {
   ambassadors: LinkEntry[]
   spots: LinkEntry[]
   approvals: ApprovalEntry[]
+}
+
+function escapeXml(value: string) {
+  return value.replace(/[<>&"']/g, (character) => ({
+    '<': '&lt;',
+    '>': '&gt;',
+    '&': '&amp;',
+    '"': '&quot;',
+    "'": '&apos;',
+  })[character]!)
 }
 
 export function EventAdmissionPanel({ eventId }: { eventId: string }) {
@@ -93,6 +103,67 @@ export function EventAdmissionPanel({ eventId }: { eventId: string }) {
     }
   }
 
+  function downloadQr(entry: LinkEntry, kind: 'ambassador' | 'spot') {
+    const qr = document.getElementById(`admission-qr-${entry.id}`)
+    if (!(qr instanceof SVGSVGElement)) {
+      setError('Could not download this QR code. Please refresh and try again.')
+      return
+    }
+
+    try {
+      const qrViewBox = qr.getAttribute('viewBox') || '0 0 256 256'
+      const qrTitle = (entry.title || entry.name || (kind === 'spot' ? 'Event Spot' : 'Event Admin')).trim()
+      const displayTitle = qrTitle.length > 32 ? `${qrTitle.slice(0, 29)}...` : qrTitle
+      const kindLabel = kind === 'spot' ? 'SPOT CHECK-IN' : 'ADMIN INVITATION'
+      const scanLabel = kind === 'spot' ? 'Scan to check in' : 'Scan to claim Admin access'
+      const qrContent = qr.innerHTML
+      const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 720 900" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="qr-title qr-description">
+  <title id="qr-title">${escapeXml(displayTitle)} QR code</title>
+  <desc id="qr-description">${kindLabel}. ${escapeXml(scanLabel)}.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101719"/>
+      <stop offset="0.55" stop-color="#080b0c"/>
+      <stop offset="1" stop-color="#050708"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#10b981" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="720" height="900" fill="url(#background)"/>
+  <circle cx="360" cy="390" r="340" fill="url(#glow)"/>
+  <rect x="28" y="28" width="664" height="844" rx="36" fill="none" stroke="#10b981" stroke-opacity="0.24" stroke-width="2"/>
+  <text x="360" y="108" fill="#6ee7b7" font-family="Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="6" text-anchor="middle">CANDYSWAP</text>
+  <text x="360" y="166" fill="#ffffff" font-family="Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="3" text-anchor="middle">${kindLabel}</text>
+  <text x="360" y="218" fill="#f8fafc" font-family="Arial, sans-serif" font-size="32" font-weight="700" text-anchor="middle">${escapeXml(displayTitle)}</text>
+  <rect x="120" y="260" width="480" height="480" rx="32" fill="#ffffff"/>
+  <svg x="152" y="292" width="416" height="416" viewBox="${escapeXml(qrViewBox)}" preserveAspectRatio="xMidYMid meet">${qrContent}</svg>
+  <text x="360" y="794" fill="#6ee7b7" font-family="Arial, sans-serif" font-size="25" font-weight="700" text-anchor="middle">${escapeXml(scanLabel)}</text>
+  <text x="360" y="832" fill="#a7b3af" font-family="Arial, sans-serif" font-size="17" text-anchor="middle">Open your camera and scan this code</text>
+</svg>`
+      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
+      const downloadUrl = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      const name = qrTitle
+        .trim()
+        .replace(/[^a-z0-9_-]+/gi, '-')
+        .replace(/^-+|-+$/g, '')
+
+      link.href = downloadUrl
+      link.download = `${name || kind}-${kind}-qr.svg`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000)
+      setError(null)
+    } catch (downloadError) {
+      console.error('Could not download event admission QR code:', downloadError)
+      setError('Could not download this QR code. Please try again.')
+    }
+  }
+
   return (
     <Card className="gap-4 py-4 sm:gap-6 sm:py-6">
       <CardHeader className="px-4 sm:px-6">
@@ -117,6 +188,7 @@ export function EventAdmissionPanel({ eventId }: { eventId: string }) {
               origin={origin}
               onCopy={copy}
               onShare={share}
+              onDownloadQr={downloadQr}
               kind="ambassador"
             />
             <LinkSection
@@ -127,6 +199,7 @@ export function EventAdmissionPanel({ eventId }: { eventId: string }) {
               origin={origin}
               onCopy={copy}
               onShare={share}
+              onDownloadQr={downloadQr}
               kind="spot"
             />
             <section className="space-y-3">
@@ -166,6 +239,7 @@ function LinkSection({
   origin,
   onCopy,
   onShare,
+  onDownloadQr,
   kind,
 }: {
   heading: string
@@ -175,6 +249,7 @@ function LinkSection({
   origin: string
   onCopy: (url: string, entryId: string) => Promise<boolean>
   onShare: (url: string, title: string) => Promise<void>
+  onDownloadQr: (entry: LinkEntry, kind: 'ambassador' | 'spot') => void
   kind: 'ambassador' | 'spot'
 }) {
   return (
@@ -215,7 +290,13 @@ function LinkSection({
                 </div>
                 <div className="flex flex-col items-center justify-self-end">
                   <div className="flex h-14 w-14 items-center justify-center rounded-md bg-white p-1">
-                    <QRCodeSVG value={href} size={48} level="M" />
+                    <QRCodeSVG
+                      id={`admission-qr-${entry.id}`}
+                      value={href}
+                      size={256}
+                      level="M"
+                      className="h-12 w-12"
+                    />
                   </div>
                   <span className="mt-0.5 text-[8px] leading-none text-muted-foreground">Scan to join</span>
                 </div>
@@ -252,6 +333,16 @@ function LinkSection({
                     Share
                   </Button>
                 </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="col-span-2 gap-1.5"
+                  onClick={() => onDownloadQr(entry, kind)}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download QR
+                </Button>
               </div>
             )
           })}

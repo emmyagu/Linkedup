@@ -862,7 +862,7 @@ export function JoinFlow({ entryToken }: { entryToken?: string }) {
             </span>
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-white/65 sm:text-base">
-            SWAP - MEET - TALK
+            SWAP - MEET - SELL
             <br />
             For Free
           </p>

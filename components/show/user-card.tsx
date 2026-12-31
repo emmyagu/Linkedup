@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Candy, Check, Crown, MapPin, MessageCircle, Music2, Store, User, Users } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Candy, Check, Crown, MapPin, MessageCircle, Music2, Store, User, Users } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -344,11 +344,20 @@ export function UserCard({
       }}
     >
       <div className="w-full max-w-sm rounded-[1.75rem] border border-white/10 bg-gradient-to-b from-[#101719] via-[#080b0c] to-[#050708] p-3 shadow-[0_24px_70px_rgba(0,0,0,0.45)] sm:p-4">
+        <div className="mb-2 space-y-1.5 text-center">
+          <h2 className="max-w-full truncate text-xl font-bold tracking-tight text-white sm:text-2xl">
+            {user.username}
+          </h2>
+          <div className="mx-auto inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[9px] font-semibold text-emerald-300">
+            {isApproved ? <Check className="size-3 shrink-0" /> : <User className="size-3 shrink-0" />}
+            <span className="truncate">{profileStatus}</span>
+          </div>
+        </div>
         <button
           type="button"
           onClick={openProfile}
           aria-label={`View ${user.username}'s profile`}
-          className="relative mx-auto block aspect-square w-full max-w-36 overflow-hidden rounded-full bg-[#07130f] shadow-[0_0_34px_rgba(0,255,140,0.25)] ring-[3px] ring-emerald-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200 sm:max-w-40"
+          className="relative mx-auto block aspect-square w-full max-w-48 overflow-hidden rounded-full bg-[#07130f] shadow-[0_0_34px_rgba(0,255,140,0.25)] ring-[3px] ring-emerald-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200 sm:max-w-56"
         >
           <SelfieImage
             src={user.selfie_url}
@@ -364,17 +373,15 @@ export function UserCard({
         </button>
 
         <div className="mt-3 space-y-2.5 text-center sm:mt-3">
-          <div className="space-y-1.5">
-            <div className="mx-auto inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[9px] font-semibold text-emerald-300">
-              {isApproved ? <Check className="size-3 shrink-0" /> : <User className="size-3 shrink-0" />}
-              <span className="truncate">
-                {profileStatus}{user.location ? ` — ${user.location}` : ''}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <h2 className="max-w-full truncate text-xl font-bold tracking-tight text-white sm:text-2xl">{user.username}</h2>
-            </div>
-            <p className="text-[9px] font-medium tracking-wide text-white/45">Swipe ← Pass · Swipe → Chat</p>
+          <div className="flex items-center justify-center gap-4 text-[10px] font-medium tracking-wide text-white/55">
+            <span className="inline-flex items-center gap-1">
+              <ArrowLeft className="size-3.5" />
+              Swipe to Pass
+            </span>
+            <span className="inline-flex items-center gap-1">
+              Swipe to Chat
+              <ArrowRight className="size-3.5" />
+            </span>
           </div>
 
           <div className="flex justify-center gap-2">
@@ -487,7 +494,7 @@ export function UserCard({
             </div>
             <h2 className="mt-2 text-lg font-bold">{user.username}</h2>
             <Badge className="mt-1 border-emerald-400/25 bg-emerald-400/10 text-[10px] text-emerald-300 hover:bg-emerald-400/10">
-              {profileStatus}{user.location ? ` — ${user.location}` : ''}
+              {profileStatus}
             </Badge>
           </div>
 
