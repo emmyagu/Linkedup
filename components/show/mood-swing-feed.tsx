@@ -39,6 +39,7 @@ export function MoodSwingFeed({
   currentUserId,
   canRecord,
   ownerId,
+  ownerName,
   onClose,
 }: {
   eventId: string
@@ -46,6 +47,7 @@ export function MoodSwingFeed({
   currentUserId: string
   canRecord: boolean
   ownerId?: string | null
+  ownerName?: string | null
   onClose: () => void
 }) {
   const recorderRef = useRef<MediaRecorder | null>(null)
@@ -65,6 +67,7 @@ export function MoodSwingFeed({
 
   const loadMoods = useCallback(async () => {
     setIsLoading(true)
+    setMoods([])
     try {
       const ownerQuery = ownerId ? `?ownerId=${encodeURIComponent(ownerId)}` : ''
       const response = await fetch(`/api/events/${eventId}/moods${ownerQuery}`, {
@@ -341,8 +344,12 @@ export function MoodSwingFeed({
           <div className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300">
             <Volume2 className="h-5 w-5" />
           </div>
-          <p className="font-medium text-white/75">No active MOODs yet</p>
-          <p className="mt-1 text-xs text-white/45">When people share a voice note, it will show up here.</p>
+          <p className="font-medium text-white/75">
+            {ownerId ? `${ownerName ? ownerName : 'This user'} has not recorded a MOOD yet` : 'No active MOODs yet'}
+          </p>
+          <p className="mt-1 text-xs text-white/45">
+            {ownerId ? 'This person’s MOOD will appear here when they record one.' : 'When people share a voice note, it will show up here.'}
+          </p>
         </div>
       )}
     </section>

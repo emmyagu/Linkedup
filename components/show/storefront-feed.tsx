@@ -20,6 +20,7 @@ export function StorefrontFeed({
   sessionToken,
   currentUserId,
   ownerId,
+  ownerName,
   canManage,
   onTalk,
   onClose,
@@ -28,6 +29,7 @@ export function StorefrontFeed({
   sessionToken: string
   currentUserId: string
   ownerId: string | null
+  ownerName?: string | null
   canManage: boolean
   onTalk: (ownerId: string) => Promise<void>
   onClose: () => void
@@ -45,6 +47,7 @@ export function StorefrontFeed({
 
   const loadItems = useCallback(async () => {
     setIsLoading(true)
+    setItems([])
     try {
       const search = ownerId ? `?ownerId=${encodeURIComponent(ownerId)}` : ''
       const response = await fetch(`/api/events/${eventId}/store-items${search}`, {
@@ -157,7 +160,7 @@ export function StorefrontFeed({
           </div>
           <div className="min-w-0">
             <h2 className="font-bold tracking-wide">{heading}</h2>
-            <p className="text-xs text-white/55">Tap an item to chat with its seller · no checkout</p>
+            <p className="text-xs text-white/55">Tap to chat with this seller directly. Negotiate in-chat</p>
           </div>
         </div>
         <Button type="button" variant="ghost" size="icon" aria-label="Close STOREFRONT" onClick={onClose}>
@@ -291,8 +294,14 @@ export function StorefrontFeed({
       ) : (
         <div className="mx-auto flex w-full max-w-lg flex-col items-center rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-4 py-12 text-center">
           <Store className="mb-3 h-9 w-9 text-emerald-300/70" />
-          <p className="font-medium text-white/75">{ownerId ? 'No items in this STORE yet' : 'No STORE items yet'}</p>
-          <p className="mt-1 text-xs text-white/45">New items added during the event will appear here.</p>
+          <p className="font-medium text-white/75">
+            {ownerId
+              ? `${ownerName ? ownerName : 'This user'} has no items in their STORE yet`
+              : 'No STORE items yet'}
+          </p>
+          <p className="mt-1 text-xs text-white/45">
+            {ownerId ? 'This person’s STORE items will appear here when they add them.' : 'New items added during the event will appear here.'}
+          </p>
         </div>
       )}
     </section>

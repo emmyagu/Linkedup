@@ -343,7 +343,8 @@ export function UserCard({
         swipeStartRef.current = null
       }}
     >
-      <div className="w-full max-w-sm rounded-[1.75rem] border border-white/10 bg-gradient-to-b from-[#101719] via-[#080b0c] to-[#050708] p-3 shadow-[0_24px_70px_rgba(0,0,0,0.45)] sm:p-4">
+      <div className="w-full max-w-sm space-y-2.5">
+        <div className="rounded-[1.75rem] border border-white/10 bg-gradient-to-b from-[#101719] via-[#080b0c] to-[#050708] p-3 shadow-[0_24px_70px_rgba(0,0,0,0.45)] sm:p-4">
         <div className="mb-2 space-y-1.5 text-center">
           <h2 className="max-w-full truncate text-xl font-bold tracking-tight text-white sm:text-2xl">
             {user.username}
@@ -357,7 +358,7 @@ export function UserCard({
           type="button"
           onClick={openProfile}
           aria-label={`View ${user.username}'s profile`}
-          className="relative mx-auto block aspect-square w-full max-w-48 overflow-hidden rounded-full bg-[#07130f] shadow-[0_0_34px_rgba(0,255,140,0.25)] ring-[3px] ring-emerald-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200 sm:max-w-56"
+          className="relative mx-auto block aspect-square w-full max-w-56 overflow-hidden rounded-full bg-[#07130f] shadow-[0_0_34px_rgba(0,255,140,0.25)] ring-[3px] ring-emerald-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200 sm:max-w-64"
         >
           <SelfieImage
             src={user.selfie_url}
@@ -448,33 +449,33 @@ export function UserCard({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2 text-left">
-            <button
-              type="button"
-              onClick={onOpenCrown}
-              className="min-w-0 min-h-16 rounded-xl border border-amber-300/25 bg-gradient-to-br from-amber-500/20 to-yellow-500/5 p-2.5 text-left transition-colors hover:border-amber-200/50 hover:bg-amber-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-            >
-              <div className="flex items-center gap-1.5 text-amber-200">
-                <Crown className="size-3.5 shrink-0" />
-                <span className="text-[9px] font-bold tracking-wide">CROWN</span>
-              </div>
-              <p className="mt-1 truncate text-[9px] text-white/60">Tap to see race</p>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenSquad}
-              className="min-w-0 min-h-16 rounded-xl border border-emerald-400/25 bg-gradient-to-br from-emerald-500/20 to-green-500/5 p-2.5 text-left transition-colors hover:border-emerald-300/50 hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
-            >
-              <div className="flex items-center gap-1.5 text-emerald-200">
-                <Users className="size-3.5 shrink-0" />
-                <span className="text-[9px] font-bold tracking-wide">SQUAD</span>
-              </div>
-              <p className="mt-1 truncate text-[9px] text-white/60">
-                {squadCount ? `${squadCount} active chats` : 'Tap to see chats'}
-              </p>
-            </button>
-          </div>
-
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2 text-left">
+          <button
+            type="button"
+            onClick={onOpenCrown}
+            className="min-w-0 min-h-14 rounded-xl border border-amber-300/25 bg-gradient-to-br from-amber-500/20 to-yellow-500/5 p-2.5 text-left transition-colors hover:border-amber-200/50 hover:bg-amber-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            <div className="flex items-center gap-1.5 text-amber-200">
+              <Crown className="size-3.5 shrink-0" />
+              <span className="text-[9px] font-bold tracking-wide">CROWN</span>
+            </div>
+            <p className="mt-1 truncate text-[9px] text-white/60">Tap to see race</p>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSquad}
+            className="min-w-0 min-h-14 rounded-xl border border-emerald-400/25 bg-gradient-to-br from-emerald-500/20 to-green-500/5 p-2.5 text-left transition-colors hover:border-emerald-300/50 hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          >
+            <div className="flex items-center gap-1.5 text-emerald-200">
+              <Users className="size-3.5 shrink-0" />
+              <span className="text-[9px] font-bold tracking-wide">SQUAD</span>
+            </div>
+            <p className="mt-1 truncate text-[9px] text-white/60">
+              {squadCount ? `${squadCount} active chats` : 'Tap to see chats'}
+            </p>
+          </button>
         </div>
       </div>
 

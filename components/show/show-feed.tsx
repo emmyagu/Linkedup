@@ -926,13 +926,24 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
           <h1 className="max-w-full truncate text-center text-xs font-extrabold uppercase tracking-[0.2em] text-emerald-300 sm:text-sm">
             {event.show_name}
           </h1>
-          <div className="relative mt-2 flex items-center justify-center">
+          <div className="relative mt-2 flex flex-wrap items-center justify-center gap-2">
             <div className="z-10 flex items-center justify-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/5 px-3 py-1.5 text-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.08)]">
               <Clock className="h-3.5 w-3.5" />
               <span className="text-[10px] font-semibold tracking-wide sm:text-xs">
                 {event.status === 'live' ? 'Ends in ' : ''}{timeRemaining}
               </span>
             </div>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-8 rounded-full border border-white/10 px-3 text-[9px] font-medium text-white/55 hover:border-red-400/20 hover:bg-red-400/10 hover:text-red-200"
+              onClick={() => {
+                clearLocalSession()
+                router.replace('/')
+              }}
+            >
+              Leave Event
+            </Button>
           </div>
 
           <div className="flex w-full justify-end">
@@ -1144,6 +1155,7 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
           currentUserId={currentUser.id}
           canRecord={Boolean(liveCurrentUser.candy_completed_at)}
           ownerId={moodOwnerId}
+          ownerName={moodOwnerId === liveCurrentUser.id ? liveCurrentUser.username : users.find((user) => user.id === moodOwnerId)?.username}
           onClose={() => {
             setActiveSocialFeed(null)
             setMoodOwnerId(null)
@@ -1155,6 +1167,7 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
           sessionToken={session.sessionToken}
           currentUserId={currentUser.id}
           ownerId={storefrontOwnerId}
+          ownerName={storefrontOwnerId === liveCurrentUser.id ? liveCurrentUser.username : users.find((user) => user.id === storefrontOwnerId)?.username}
           canManage={
             Boolean(liveCurrentUser.candy_completed_at)
             && (!storefrontOwnerId || storefrontOwnerId === currentUser.id)
@@ -1532,19 +1545,6 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
       </Dialog>
 
       <div className="sticky bottom-0 z-40 shrink-0 border-t border-white/10 bg-[#040708]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl">
-        {!showChats && !showCrown && <div className="flex justify-center px-4 pt-1.5">
-          <Button
-            type="button"
-            variant="ghost"
-            className="h-6 rounded-full px-3 text-[9px] font-medium text-white/40 hover:bg-white/5 hover:text-white/70"
-            onClick={() => {
-              clearLocalSession()
-              router.replace('/')
-            }}
-          >
-            Leave Event
-          </Button>
-        </div>}
         <nav className={`mx-auto grid w-full ${showChats || showCrown ? 'max-w-md' : 'max-w-3xl'} grid-cols-4 gap-1 px-2 py-2 sm:px-4`} aria-label="Event navigation">
           <Button
             variant="ghost"
