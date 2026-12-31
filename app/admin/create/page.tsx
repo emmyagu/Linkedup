@@ -59,7 +59,7 @@ export default function CreateEventPage() {
 
       const { data: userData, error: authError } = await supabase.auth.getUser()
       if (authError?.name === 'AuthSessionMissingError' || (!authError && !userData.user)) {
-        router.push('/admin')
+        router.replace('/admin?next=%2Fadmin%2Fcreate')
         return
       }
       if (authError) {

@@ -135,7 +135,7 @@ function EventActions() {
               className="h-auto min-h-20 justify-start rounded-2xl border border-emerald-400/25 bg-gradient-to-r from-emerald-700 to-teal-600 px-5 py-4 text-left text-white shadow-lg shadow-emerald-950/30 hover:from-emerald-600 hover:to-teal-500"
               onClick={() => {
                 setIsOpen(false)
-                window.location.assign('/admin/create')
+                window.location.assign('/admin?next=%2Fadmin%2Fcreate')
               }}
             >
               <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15">

@@ -12,6 +12,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Spinner } from '@/components/ui/spinner'
 import { Zap, ArrowRight } from 'lucide-react'
 
+function getPostAuthPath() {
+  return new URLSearchParams(window.location.search).get('next') === '/admin/create'
+    ? '/admin/create'
+    : '/admin/dashboard'
+}
+
 export default function AdminPage() {
   const router = useRouter()
   const [isLoading, setIsLoading] = useState(false)
@@ -44,7 +50,7 @@ export default function AdminPage() {
       return
     }
 
-    router.replace('/admin/dashboard')
+    router.replace(getPostAuthPath())
   }
 
   async function handleSignup(e: React.FormEvent) {
@@ -70,7 +76,7 @@ export default function AdminPage() {
       email,
       password: signupPassword,
       options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=%2Fadmin%2Fdashboard`,
+        emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(getPostAuthPath())}`,
       },
     })
 
@@ -92,7 +98,7 @@ export default function AdminPage() {
       return
     }
 
-    router.replace('/admin/dashboard')
+    router.replace(getPostAuthPath())
   }
 
   return (
