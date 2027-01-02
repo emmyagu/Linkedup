@@ -105,7 +105,7 @@ export default function AdminHostEventPage() {
           </Link>
           <div>
             <h1 className="text-2xl font-bold text-foreground">Host New Event</h1>
-            <p className="text-sm text-muted-foreground">Quickly set up your LinkedUp event</p>
+            <p className="text-sm text-muted-foreground">Quickly set up your CandySwap event</p>
           </div>
         </div>
 

@@ -19,6 +19,9 @@ import {
   Store,
   Trash2,
   Users,
+  Megaphone,
+  Mic,
+  Square,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SelfieImage } from '@/components/show/user-card'
@@ -82,6 +85,16 @@ export function MeDashboard({
   const [isDeletingMood, setIsDeletingMood] = useState(false)
   const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null)
   const [adminProfileError, setAdminProfileError] = useState<string | null>(null)
+  const [billboardText, setBillboardText] = useState('')
+  const [noticeTitle, setNoticeTitle] = useState('')
+  const [noticeText, setNoticeText] = useState('')
+  const [billboardError, setBillboardError] = useState<string | null>(null)
+  const [billboardSuccess, setBillboardSuccess] = useState<string | null>(null)
+  const [shoutCooldown, setShoutCooldown] = useState(0)
+  const [noticeCooldown, setNoticeCooldown] = useState(0)
+  const [isPostingBillboard, setIsPostingBillboard] = useState(false)
+  const [isRecordingNotice, setIsRecordingNotice] = useState(false)
+  const [noticeAudio, setNoticeAudio] = useState<Blob | null>(null)
 
   const isApproved = user.is_approved === true && user.guest_state === 'approved'
   const isCreator = Boolean(user.candy_completed_at)
@@ -193,6 +206,15 @@ export function MeDashboard({
     }, 1000)
     return () => window.clearInterval(timerId)
   }, [cooldownUntil, passLinkExpiresAt])
+
+  useEffect(() => {
+    if (shoutCooldown <= 0 && noticeCooldown <= 0) return
+    const timerId = window.setInterval(() => {
+      setShoutCooldown((value) => Math.max(0, value - 1))
+      setNoticeCooldown((value) => Math.max(0, value - 1))
+    }, 1000)
+    return () => window.clearInterval(timerId)
+  }, [shoutCooldown, noticeCooldown])
 
   async function generatePassLink() {
     if (isGeneratingLink || cooldownSeconds > 0) return
@@ -307,6 +329,114 @@ export function MeDashboard({
     return `${minutes}:${String(seconds % 60).padStart(2, '0')}`
   }
 
+  async function postShoutOut() {
+    if (!billboardText.trim() || shoutCooldown > 0 || isPostingBillboard) return
+    setIsPostingBillboard(true)
+    setBillboardError(null)
+    setBillboardSuccess(null)
+    try {
+      const form = new FormData()
+      form.set('kind', 'shoutout')
+      form.set('content', billboardText.trim())
+      const response = await fetch(`/api/events/${event.id}/billboard`, {
+        method: 'POST',
+        headers: {
+          'x-event-session-token': session.sessionToken,
+          'x-event-user-id': session.eventUserId,
+        },
+        body: form,
+      })
+      const payload = await response.json() as { published?: boolean; remainingSeconds?: number; error?: string }
+      if (!response.ok || !payload.published) {
+        if (payload.remainingSeconds) setShoutCooldown(payload.remainingSeconds)
+        throw new Error(payload.error || 'Could not post your Shout-Out.')
+      }
+      setBillboardText('')
+      setShoutCooldown(5 * 60)
+      setBillboardSuccess('Shout-Out posted.')
+    } catch (postError) {
+      setBillboardError(postError instanceof Error ? postError.message : 'Could not post your Shout-Out.')
+    } finally {
+      setIsPostingBillboard(false)
+    }
+  }
+
+  async function toggleNoticeRecording() {
+    if (isRecordingNotice) return
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setBillboardError('Voice recording is not supported by this browser.')
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const recorder = new MediaRecorder(stream)
+      const chunks: Blob[] = []
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data)
+      }
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop())
+        const mimeType = recorder.mimeType || 'audio/webm'
+        setNoticeAudio(new Blob(chunks, { type: mimeType }))
+        setIsRecordingNotice(false)
+      }
+      ;(window as Window & { __billboardRecorder?: MediaRecorder }).__billboardRecorder = recorder
+      recorder.start()
+      setIsRecordingNotice(true)
+      setNoticeAudio(null)
+      window.setTimeout(() => {
+        if (recorder.state === 'recording') recorder.stop()
+      }, 15_000)
+    } catch {
+      setBillboardError('Allow microphone access to record a notice.')
+    }
+  }
+
+  function stopNoticeRecording() {
+    const recorder = (window as Window & { __billboardRecorder?: MediaRecorder }).__billboardRecorder
+    if (recorder?.state === 'recording') recorder.stop()
+  }
+
+  async function postNotice() {
+    if (!noticeTitle.trim() || (!noticeText.trim() && !noticeAudio) || noticeCooldown > 0 || isPostingBillboard) return
+    if (user.event_role !== 'ambassador') {
+      setBillboardError('Only Admins can post Billboard notices.')
+      return
+    }
+    setIsPostingBillboard(true)
+    setBillboardError(null)
+    setBillboardSuccess(null)
+    try {
+      const form = new FormData()
+      form.set('kind', 'notice')
+      form.set('title', noticeTitle.trim())
+      if (noticeText.trim()) form.set('content', noticeText.trim())
+      if (noticeAudio) form.set('audio', noticeAudio, 'notice.webm')
+      const response = await fetch(`/api/events/${event.id}/billboard`, {
+        method: 'POST',
+        headers: {
+          'x-event-session-token': session.sessionToken,
+          'x-event-user-id': session.eventUserId,
+        },
+        body: form,
+      })
+      const payload = await response.json() as { published?: boolean; remainingSeconds?: number; error?: string }
+      if (!response.ok || !payload.published) {
+        if (payload.remainingSeconds) setNoticeCooldown(payload.remainingSeconds)
+        throw new Error(payload.error || 'Could not post your notice.')
+      }
+      setNoticeTitle('')
+      setNoticeText('')
+      setNoticeAudio(null)
+      setNoticeCooldown(5 * 60)
+      setBillboardSuccess('Notice posted.')
+    } catch (postError) {
+      setBillboardError(postError instanceof Error ? postError.message : 'Could not post your notice.')
+    } finally {
+      setIsPostingBillboard(false)
+    }
+  }
+
   return (
     <section className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5 sm:py-5">
       <div className="mx-auto w-full max-w-2xl space-y-3">
@@ -328,6 +458,95 @@ export function MeDashboard({
             </span>
           </div>
         )}
+
+        <section className="rounded-2xl border border-cyan-400/20 bg-[#101518] p-3">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-[10px] font-bold tracking-wide text-cyan-200">
+              <Megaphone className="h-4 w-4" />
+              BILLBOARD
+            </h3>
+            <span className="text-[9px] text-white/40">Live event messages</span>
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-[9px] font-bold uppercase tracking-wide text-white/50" htmlFor="billboard-shoutout">
+              Shout-Out
+            </label>
+            <textarea
+              id="billboard-shoutout"
+              value={billboardText}
+              onChange={(event) => setBillboardText(event.target.value.slice(0, 60))}
+              maxLength={60}
+              rows={2}
+              placeholder="Write a Shout-Out..."
+              className="w-full resize-none rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-sm text-white outline-none placeholder:text-white/35 focus:border-cyan-300/50"
+            />
+            <div className="flex items-center gap-2">
+              <span className="ml-auto text-[9px] text-white/40">{billboardText.length}/60</span>
+              <Button
+                type="button"
+                onClick={() => void postShoutOut()}
+                disabled={!billboardText.trim() || shoutCooldown > 0 || isPostingBillboard}
+                className="h-9 rounded-full bg-cyan-400 px-4 text-[10px] font-black text-[#031012] hover:bg-cyan-300"
+              >
+                {shoutCooldown > 0 ? `Locked · ${formatCountdown(shoutCooldown)}` : 'Post Shout-Out'}
+              </Button>
+            </div>
+          </div>
+
+          {user.event_role === 'ambassador' && (
+            <div className="mt-3 space-y-2 border-t border-white/8 pt-3">
+              <label className="block text-[9px] font-bold uppercase tracking-wide text-white/50" htmlFor="billboard-notice-title">
+                Notice title
+              </label>
+              <input
+                id="billboard-notice-title"
+                value={noticeTitle}
+                onChange={(event) => setNoticeTitle(event.target.value.slice(0, 60))}
+                maxLength={60}
+                placeholder="Announcement, Notice, or your own title"
+                className="h-9 w-full rounded-xl border border-white/10 bg-black/25 px-3 text-sm text-white outline-none placeholder:text-white/35 focus:border-emerald-300/50"
+              />
+              <textarea
+                value={noticeText}
+                onChange={(event) => setNoticeText(event.target.value.slice(0, 60))}
+                maxLength={60}
+                rows={2}
+                placeholder="Notice text..."
+                className="w-full resize-none rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-sm text-white outline-none placeholder:text-white/35 focus:border-emerald-300/50"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (isRecordingNotice) stopNoticeRecording()
+                      else void toggleNoticeRecording()
+                    }}
+                    className="h-8 rounded-full border-white/10 text-[10px]"
+                  >
+                    {isRecordingNotice ? <Square className="mr-1.5 h-3 w-3" /> : <Mic className="mr-1.5 h-3 w-3" />}
+                    {isRecordingNotice ? 'Stop · 15s max' : noticeAudio ? 'Record again' : 'Voice note'}
+                  </Button>
+                  {noticeAudio && <span className="text-[9px] text-emerald-300">Voice ready</span>}
+                </div>
+                <Button
+                  type="button"
+                  onClick={() => void postNotice()}
+                  disabled={!noticeTitle.trim() || (!noticeText.trim() && !noticeAudio) || noticeCooldown > 0 || isPostingBillboard}
+                  className="h-9 rounded-full bg-emerald-400 px-4 text-[10px] font-black text-[#03100a] hover:bg-emerald-300"
+                >
+                  {noticeCooldown > 0 ? `Locked · ${formatCountdown(noticeCooldown)}` : 'Post Notice'}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {billboardError && <p className="mt-2 text-[10px] text-red-300" role="alert">{billboardError}</p>}
+          {billboardSuccess && <p className="mt-2 text-[10px] text-emerald-300" role="status">{billboardSuccess}</p>}
+        </section>
 
         <article className="rounded-2xl border border-white/10 bg-[#111518] p-3.5 shadow-lg sm:p-4">
           <div className="flex items-center gap-3">
@@ -500,7 +719,7 @@ export function MeDashboard({
             <span className="text-[9px] text-emerald-200/70">Guest entry · one use</span>
           </div>
           <p className="mt-1.5 text-[10px] leading-relaxed text-white/50">
-            Invite one friend. They record a 3-second entry video and enter as a Guest with 15 minutes. This does not grant APPROVED or STAY. Link expires after 15 minutes.
+            Invite one friend at a time. They record a 3-second entry video and enter as a Guest with 15 minutes. This does not grant APPROVED or STAY. Link expires after 15 minutes.
           </p>
           <Button
             type="button"

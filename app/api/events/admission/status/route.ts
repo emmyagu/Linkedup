@@ -20,7 +20,7 @@ function noStore(body: unknown, status = 200) {
   })
 }
 
-async function closeGuestTalkingStages(
+async function closeGuestCandySwaps(
   adminClient: ReturnType<typeof createAdminClient>,
   eventId: string,
   eventUserId: string,
@@ -80,9 +80,9 @@ export async function POST(request: Request) {
     return noStore({ state: 'guest', remainingSeconds: null, hasStay: true, location: user.location })
   }
   if (user.guest_state === 'waiting_room') {
-    const { error: closeChatsError } = await closeGuestTalkingStages(adminClient, eventId, eventUserId)
+    const { error: closeChatsError } = await closeGuestCandySwaps(adminClient, eventId, eventUserId)
     if (closeChatsError) {
-      console.error('Could not close Guest TalkingStages in Waiting Room:', closeChatsError)
+      console.error('Could not close Guest CandySwaps in Waiting Room:', closeChatsError)
       return noStore({ error: 'Could not close Guest chats.' }, 503)
     }
     return noStore({ state: 'waiting_room', remainingSeconds: 0, hasStay: false, location: user.location })
@@ -151,9 +151,9 @@ export async function POST(request: Request) {
       console.error('Could not move expired Guest to Waiting Room:', waitingRoomError)
       return noStore({ error: 'Could not update your Guest status.' }, 503)
     }
-    const { error: closeChatsError } = await closeGuestTalkingStages(adminClient, eventId, eventUserId)
+    const { error: closeChatsError } = await closeGuestCandySwaps(adminClient, eventId, eventUserId)
     if (closeChatsError) {
-      console.error('Could not close Guest TalkingStages on timeout:', closeChatsError)
+      console.error('Could not close Guest CandySwaps on timeout:', closeChatsError)
       return noStore({ error: 'Your Waiting Room is ready, but chats could not be closed.' }, 503)
     }
     return noStore({ state: 'waiting_room', remainingSeconds: 0, hasStay: false, location: user.location })

@@ -69,7 +69,7 @@ export async function POST(request: Request) {
       .not('claimed_user_id', 'is', null),
     adminClient
       .from('event_spots')
-      .select('id, name, location')
+      .select('id, name, location, spot_code')
       .eq('event_id', eventId),
   ])
   if (slotsError || spotsError) {

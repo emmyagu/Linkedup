@@ -6,6 +6,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
 import { Building2, ChevronRight, MapPin, QrCode, ShieldCheck, Users, X } from 'lucide-react'
 import { SelfieImage } from '@/components/show/user-card'
+import { QrCodeReader } from '@/components/qr-code-reader'
 import type { Event, EventUser, UserSession } from '@/lib/types'
 
 type ApprovalDirectory = {
@@ -19,7 +20,7 @@ type ApprovalDirectory = {
     title: string
     location: string
   }>
-  spots: Array<{ id: string; name: string; location: string }>
+  spots: Array<{ id: string; name: string; location: string; spot_code: string }>
 }
 
 export function AdmissionApprovalView({
@@ -41,6 +42,8 @@ export function AdmissionApprovalView({
   const [tab, setTab] = useState<'ambassadors' | 'spots'>(initialTab)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [selectedSpot, setSelectedSpot] = useState<ApprovalDirectory['spots'][number] | null>(null)
+  const [spotScanError, setSpotScanError] = useState<string | null>(null)
 
   useEffect(() => {
     setTab(initialTab)
@@ -80,6 +83,46 @@ export function AdmissionApprovalView({
       cancelled = true
     }
   }, [event.id, session.eventUserId, session.sessionToken])
+
+  async function handleSpotScan(spot: ApprovalDirectory['spots'][number], contents: string) {
+    setSpotScanError(null)
+
+    let scannedUrl: URL
+    try {
+      scannedUrl = new URL(contents, window.location.origin)
+    } catch {
+      setSpotScanError('This QR code is not valid for this approval spot.')
+      return
+    }
+
+    const scannedToken = scannedUrl.pathname.match(/^\/join\/(spot-[a-f0-9]{48})$/i)?.[1]
+    if (!scannedToken || scannedToken !== spot.spot_code) {
+      setSpotScanError(`Scan the QR code for ${spot.name}.`)
+      return
+    }
+
+    try {
+      const response = await fetch('/api/events/admission/spot-approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventId: event.id,
+          eventUserId: session.eventUserId,
+          sessionToken: session.sessionToken,
+          entryToken: scannedToken,
+        }),
+        cache: 'no-store',
+      })
+      const payload = await response.json() as { approved?: boolean; spotName?: string; error?: string }
+      if (!response.ok || payload.approved !== true) {
+        throw new Error(payload.error || 'Could not approve this Spot check-in.')
+      }
+      window.location.reload()
+    } catch (scanError) {
+      console.error('Could not approve scanned Spot:', scanError)
+      setSpotScanError(scanError instanceof Error ? scanError.message : 'Could not verify this Spot QR.')
+    }
+  }
 
   return (
     <section className="flex-1 overflow-y-auto px-3 py-5 sm:px-5 sm:py-7">
@@ -204,18 +247,68 @@ export function AdmissionApprovalView({
                     <p className="px-1 text-xs font-semibold uppercase tracking-wider text-white/45">Available spots</p>
                     {directory.spots.map((spot) => (
                       <Card key={spot.id} className="rounded-2xl border-white/[0.08] bg-gradient-to-r from-[#15191b] to-[#0d1012]">
-                        <CardContent className="flex items-center gap-3 p-3 sm:p-4">
-                          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-emerald-300/15 bg-emerald-300/[0.08] text-emerald-300">
-                            <Building2 className="h-5 w-5" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold text-white">{spot.name}</p>
-                            <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-white/50">
-                              <MapPin className="h-3 w-3 shrink-0 text-emerald-300/80" />
-                              <span className="truncate">{spot.location}</span>
-                            </p>
-                          </div>
-                          <QrCode className="h-4 w-4 shrink-0 text-white/30" aria-hidden="true" />
+                        <CardContent className="p-3 sm:p-4">
+                          {selectedSpot?.id === spot.id ? (
+                            <div className="space-y-3">
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-semibold text-white">{spot.name}</p>
+                                  <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-white/50">
+                                    <MapPin className="h-3 w-3 shrink-0 text-emerald-300/80" />
+                                    <span className="truncate">{spot.location}</span>
+                                  </p>
+                                </div>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label={`Close ${spot.name} scanner`}
+                                  onClick={() => {
+                                    setSelectedSpot(null)
+                                    setSpotScanError(null)
+                                  }}
+                                  className="h-8 w-8 shrink-0 rounded-full border border-white/10"
+                                >
+                                  <X className="h-4 w-4" />
+                                </Button>
+                              </div>
+                              <QrCodeReader
+                                onScan={(contents) => void handleSpotScan(spot, contents)}
+                                title={`Scan ${spot.name}`}
+                                description={`Scan this Spot's QR code at ${spot.location}.`}
+                                scanButtonLabel="TAP TO SCAN SPOT QR"
+                              />
+                              {spotScanError && (
+                                <p className="text-center text-xs text-red-300" role="alert">{spotScanError}</p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-3">
+                              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-emerald-300/15 bg-emerald-300/[0.08] text-emerald-300">
+                                <Building2 className="h-5 w-5" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-semibold text-white">{spot.name}</p>
+                                <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-white/50">
+                                  <MapPin className="h-3 w-3 shrink-0 text-emerald-300/80" />
+                                  <span className="truncate">{spot.location}</span>
+                                </p>
+                              </div>
+                              <Button
+                                type="button"
+                                size="icon"
+                                aria-label={`Open QR scanner for ${spot.name}`}
+                                disabled={directory.isApproved}
+                                onClick={() => {
+                                  setSpotScanError(null)
+                                  setSelectedSpot(spot)
+                                }}
+                                className="h-10 w-10 shrink-0 rounded-full border border-emerald-300/20 bg-emerald-300/10 text-emerald-300 hover:bg-emerald-300/20"
+                              >
+                                <QrCode className="h-5 w-5" />
+                              </Button>
+                            </div>
+                          )}
                         </CardContent>
                       </Card>
                     ))}

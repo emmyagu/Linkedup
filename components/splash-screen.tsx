@@ -31,7 +31,7 @@ export function SplashScreen() {
             alt=""
             width={144}
             height={144}
-            priority
+            preload
             className="splash-screen__logo"
           />
         </div>

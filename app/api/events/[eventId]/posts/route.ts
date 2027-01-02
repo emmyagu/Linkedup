@@ -131,6 +131,10 @@ export async function GET(request: NextRequest, { params }: EventPostsRouteProps
     if ('response' in auth) return auth.response
 
     const postType = request.nextUrl.searchParams.get('type')
+    const ownerId = request.nextUrl.searchParams.get('ownerId')
+    if (ownerId && !UUID_PATTERN.test(ownerId)) {
+      return NextResponse.json({ error: 'Choose a valid store owner.' }, { status: 400 })
+    }
     if (postType !== 'storefront') {
       return NextResponse.json({ error: 'Choose STOREFRONT.' }, { status: 400 })
     }
@@ -165,13 +169,15 @@ export async function GET(request: NextRequest, { params }: EventPostsRouteProps
     }
     const passedIds = new Set((passedRows ?? []).map((row) => row.post_id))
 
-    const { data: postRows, error: postsError } = await auth.adminClient
+    let postsQuery = auth.adminClient
       .from('event_video_posts')
       .select('id, owner_id, post_type, recording_mode, duration_seconds, storage_path, created_at')
       .eq('event_id', eventId)
       .eq('post_type', postType)
       .order('created_at', { ascending: false })
       .limit(60)
+    if (ownerId) postsQuery = postsQuery.eq('owner_id', ownerId)
+    const { data: postRows, error: postsError } = await postsQuery
 
     if (postsError) {
       console.error('Event video post feed lookup failed:', postsError)
@@ -246,9 +252,9 @@ export async function POST(request: NextRequest, { params }: EventPostsRouteProp
     const auth = await authenticateEventParticipant(request, eventId)
     if ('response' in auth) return auth.response
 
-    if (!auth.participant.candy_completed_at) {
+    if (!auth.participant.is_approved || !auth.participant.candy_completed_at) {
       return NextResponse.json({
-        error: 'Complete your Candy set to become a Creator before publishing STOREFRONT.',
+        error: 'Get approved and complete your Candy set to become a Creator before publishing STOREFRONT.',
         featuresUnlocked: false,
       }, { status: 403 })
     }
@@ -306,11 +312,6 @@ export async function POST(request: NextRequest, { params }: EventPostsRouteProp
     if (existingPostError) {
       console.error('Could not load the current STOREFRONT clip:', existingPostError)
       return NextResponse.json({ error: 'Could not replace your STOREFRONT clip.' }, { status: 500 })
-    }
-    if (existingPost && Date.now() - Date.parse(existingPost.created_at) < 10 * 60 * 1000) {
-      return NextResponse.json({
-        error: 'Wait 10 minutes before replacing your STOREFRONT clip again.',
-      }, { status: 429 })
     }
 
     const id = randomUUID()

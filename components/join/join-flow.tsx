@@ -49,7 +49,7 @@ export function JoinFlow({ entryToken }: { entryToken?: string }) {
   const [eventCode, setEventCode] = useState(initialCode)
   const [event, setEvent] = useState<Event | null>(null)
   const [admissionEntry, setAdmissionEntry] = useState<{
-    type: 'ambassador' | 'spot' | 'insider'
+    type: 'ambassador' | 'spot' | 'pass'
     title: string
     location: string
     claimed: boolean
@@ -103,7 +103,7 @@ export function JoinFlow({ entryToken }: { entryToken?: string }) {
         })
         const payload = await response.json() as {
           error?: string
-          type?: 'ambassador' | 'spot' | 'insider'
+          type?: 'ambassador' | 'spot' | 'pass'
           title?: string
           location?: string
           claimed?: boolean
@@ -132,7 +132,7 @@ export function JoinFlow({ entryToken }: { entryToken?: string }) {
           return
         }
 
-        if (existingSession?.eventId === payload.event.id) {
+        if (existingSession?.eventId === payload.event.id && entry.type !== 'pass') {
           const claimResponse = await fetch('/api/events/admission/claim', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -756,7 +756,7 @@ export function JoinFlow({ entryToken }: { entryToken?: string }) {
             <div className="w-16 h-16 rounded-2xl bg-primary/20 border border-primary/30 overflow-hidden p-2">
               <Image 
                 src="/logo.png" 
-                alt="LinkedUp" 
+                alt="CandySwap"
                 width={48}
                 height={48}
                 className="object-contain"

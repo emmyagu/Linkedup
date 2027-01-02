@@ -76,12 +76,12 @@ export function MoodSwingFeed({
       })
       const payload = await response.json() as { moods?: Mood[]; error?: string }
       if (!response.ok || !Array.isArray(payload.moods)) {
-        throw new Error(payload.error || 'Could not load MOODSWING.')
+        throw new Error(payload.error || 'Could not load MOOD.')
       }
       setMoods(payload.moods)
       setError(null)
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Could not load MOODSWING.')
+      setError(loadError instanceof Error ? loadError.message : 'Could not load MOOD.')
     } finally {
       setIsLoading(false)
     }
@@ -186,7 +186,7 @@ export function MoodSwingFeed({
       if (navigator.share) {
         await navigator.share({
           title: `${mood.owner.username}'s MOOD`,
-          text: `MOODSWING · ${mood.vibeTag}`,
+          text: `MOOD · ${mood.vibeTag}`,
           url: mood.audioUrl,
         })
       } else {
@@ -208,7 +208,7 @@ export function MoodSwingFeed({
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-bold tracking-wide">{ownerId ? 'MOOD' : 'MOODSWING'}</h2>
+              <h2 className="font-bold tracking-wide">MOOD</h2>
               <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-300">
                 Live
               </span>
@@ -220,7 +220,7 @@ export function MoodSwingFeed({
           type="button"
           variant="ghost"
           size="icon"
-          aria-label="Close MOODSWING"
+          aria-label="Close MOOD"
           onClick={onClose}
           className="shrink-0 rounded-full border border-white/10 bg-white/[0.03] hover:border-emerald-400/30 hover:bg-emerald-400/10"
         >

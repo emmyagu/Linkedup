@@ -91,7 +91,7 @@ export default function LoginPage() {
           <div className="flex items-center justify-center w-16 h-16 rounded-2xl bg-primary/20 border border-primary/30">
             <Zap className="w-8 h-8 text-primary" />
           </div>
-          <h1 className="text-2xl font-bold text-foreground">LinkedUp</h1>
+          <h1 className="text-2xl font-bold text-foreground">CandySwap</h1>
           <p className="text-muted-foreground text-center">Connect at Events</p>
         </div>
 

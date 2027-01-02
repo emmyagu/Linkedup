@@ -194,7 +194,7 @@ async function authenticateChat(
     return { response: NextResponse.json({ error: 'Your Guest time ended. Get APPROVED or receive STAY to keep swapping.' }, { status: 403 }) }
   }
   if (chat.chat_kind === 'talking_stage' && chat.expires_at && Date.parse(chat.expires_at) <= Date.now()) {
-    return { response: NextResponse.json({ error: 'This TalkingStage has ended.' }, { status: 409 }) }
+    return { response: NextResponse.json({ error: 'This CandySwap has ended.' }, { status: 409 }) }
   }
 
   const partnerId = chat.user1_id === participant.id ? chat.user2_id : chat.user1_id
@@ -411,7 +411,7 @@ export async function POST(request: NextRequest, { params }: CandyRouteProps) {
       return NextResponse.json({ error: 'Candy swaps are unavailable after Lock In.' }, { status: 409 })
     }
     if (auth.chat.expires_at && Date.parse(auth.chat.expires_at) <= Date.now()) {
-      return NextResponse.json({ error: 'This TalkingStage has ended.' }, { status: 409 })
+      return NextResponse.json({ error: 'This CandySwap has ended.' }, { status: 409 })
     }
 
     const { state: currentState, error: stateError } = await loadCandyState(
@@ -431,11 +431,12 @@ export async function POST(request: NextRequest, { params }: CandyRouteProps) {
     })
 
     if (submitError) {
+      const errorMessage = submitError.message.replace(/TalkingStage/gi, 'CandySwap')
       if (submitError.code === 'P0001') {
-        return NextResponse.json({ error: submitError.message }, { status: 409 })
+        return NextResponse.json({ error: errorMessage }, { status: 409 })
       }
       if (submitError.code === '22023') {
-        return NextResponse.json({ error: submitError.message }, { status: 400 })
+        return NextResponse.json({ error: errorMessage }, { status: 400 })
       }
       if (submitError.code === 'P0002') {
         return NextResponse.json({ error: 'This chat is unavailable.' }, { status: 404 })

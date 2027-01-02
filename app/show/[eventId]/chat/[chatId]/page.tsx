@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, useRef } from 'react'
-import { Clock, Mic, Video, X, Square, Send, ArrowLeft, Sticker, MoreVertical, Crown, LockKeyhole, ShieldCheck } from 'lucide-react'
+import { Clock, Mic, Video, X, Square, Send, ArrowLeft, Sticker, MoreVertical, Crown, LockKeyhole, ShieldCheck, ShoppingBag, MessageCircle } from 'lucide-react'
 import type { Chat, EventUser, Message, UserSession, Event } from '@/lib/types'
 import {
   DropdownMenu,
@@ -22,6 +22,8 @@ import { SelfieCapture } from '@/components/join/selfie-capture'
 import { useCallback } from 'react'
 import EmojiPicker from 'emoji-picker-react'
 import { Textarea } from '@/components/ui/textarea'
+import { getSavedUserName, saveUserName } from '@/lib/utils/user-names'
+import { markChatRead } from '@/lib/utils/notification-badges'
 import {
   Dialog,
   DialogContent,
@@ -83,6 +85,21 @@ export default function ChatPage() {
   } | null>(null)
   const [approvalError, setApprovalError] = useState<string | null>(null)
   const [isApprovalProcessing, setIsApprovalProcessing] = useState(false)
+  const [showSaveNameDialog, setShowSaveNameDialog] = useState(false)
+  const [savedName, setSavedName] = useState('')
+  const [savedNameDraft, setSavedNameDraft] = useState('')
+  const [savedNameError, setSavedNameError] = useState('')
+  const [showSellUpPrompt, setShowSellUpPrompt] = useState(false)
+  const [sellUpSeconds, setSellUpSeconds] = useState(5)
+  const [sellUpSellerId, setSellUpSellerId] = useState<string | null>(null)
+  const [sellUpSellerName, setSellUpSellerName] = useState('')
+  const [sellUpVideo, setSellUpVideo] = useState<{
+    id: string
+    videoUrl: string
+    durationSeconds: number
+  } | null>(null)
+  const [sellUpError, setSellUpError] = useState<string | null>(null)
+  const [sellUpCooldownSeconds, setSellUpCooldownSeconds] = useState(0)
 
   // Latest broadcast popup (admin -> all attendees). Keep only one.
   const [broadcastMsg, setBroadcastMsg] = useState<{ id: string; content: string; sender_name: string; created_at: string } | null>(null)
@@ -97,7 +114,197 @@ export default function ChatPage() {
   const [recordingType, setRecordingType] = useState<'video' | 'audio' | null>(null)
   const [recordingTime, setRecordingTime] = useState(0)
   const isLockedIn = chat?.chat_kind === 'lock_in'
+  const isStoreChat = chat?.chat_kind === 'store_chat'
   const canUseDumpAndShop = isLockedIn && (isCreator || session?.joinedViaQr === true)
+  const partnerDisplayName = partner && session
+    ? getSavedUserName(eventId, session.eventUserId, partner.id, partner.username)
+    : partner?.username || 'Partner'
+
+  useEffect(() => {
+    if (!chat || !session) return
+    const kind = chat.chat_kind === 'store_chat'
+      ? 'store'
+      : 'social'
+    markChatRead(eventId, session.eventUserId, chat.id, kind)
+  }, [chat, eventId, session])
+
+  useEffect(() => {
+    if (!isLockedIn || !partner || !session) {
+      setSavedName('')
+      setSavedNameDraft('')
+      return
+    }
+
+    const name = getSavedUserName(eventId, session.eventUserId, partner.id, partner.username)
+    setSavedName(name === partner.username ? '' : name)
+  }, [eventId, isLockedIn, partner, session])
+
+  useEffect(() => {
+    if (!chatId || !session || !isLockedIn) return
+
+    const supabase = createClient()
+    const channel = supabase
+      .channel(`chat-${chatId}-sellup`)
+      .on('broadcast', { event: 'sellup' }, (payload) => {
+        const senderId = String(payload.payload?.sellerId || '')
+        if (!senderId || senderId === session.eventUserId) return
+
+        setSellUpSellerId(senderId)
+        setSellUpSellerName(String(payload.payload?.sellerName || 'Seller'))
+        setSellUpVideo(null)
+        setSellUpError(null)
+        setSellUpSeconds(5)
+        setShowSellUpPrompt(true)
+      })
+      .subscribe()
+
+    return () => {
+      void supabase.removeChannel(channel)
+    }
+  }, [chatId, isLockedIn, session])
+
+  useEffect(() => {
+    if (!showSellUpPrompt) return
+    setSellUpSeconds(5)
+    const interval = window.setInterval(() => {
+      setSellUpSeconds((seconds) => {
+        if (seconds <= 1) {
+          window.clearInterval(interval)
+          setShowSellUpPrompt(false)
+          return 0
+        }
+        return seconds - 1
+      })
+    }, 1000)
+    return () => window.clearInterval(interval)
+  }, [showSellUpPrompt])
+
+  function openSaveNameDialog() {
+    if (!isLockedIn || !partner || !session) return
+    setSavedNameDraft(savedName)
+    setSavedNameError('')
+    setShowSaveNameDialog(true)
+  }
+
+  function savePartnerName() {
+    if (!partner || !session) return
+    if (!savedNameDraft.trim()) {
+      setSavedNameError('Enter a name to save.')
+      return
+    }
+
+    const didSave = saveUserName(eventId, session.eventUserId, partner.id, savedNameDraft)
+    if (!didSave) {
+      setSavedNameError('Enter a name to save.')
+      return
+    }
+
+    const nextName = savedNameDraft.trim().slice(0, 40)
+    setSavedName(nextName)
+    setShowSaveNameDialog(false)
+  }
+
+  useEffect(() => {
+    if (sellUpCooldownSeconds <= 0) return
+    const interval = window.setInterval(() => {
+      setSellUpCooldownSeconds((seconds) => Math.max(0, seconds - 1))
+    }, 1000)
+    return () => window.clearInterval(interval)
+  }, [sellUpCooldownSeconds])
+
+  async function activateSellUp() {
+    if (!session || !chat || !isLockedIn || sellUpCooldownSeconds > 0) return
+    setSellUpError(null)
+    try {
+      const response = await fetch('/api/chats/sellup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventId,
+          eventUserId: session.eventUserId,
+          sessionToken: session.sessionToken,
+          chatId: chat.id,
+        }),
+      })
+      const payload = await response.json() as {
+        activated?: boolean
+        remainingSeconds?: number
+        error?: string
+      }
+      if (!response.ok || !payload.activated) {
+        if (payload.remainingSeconds) setSellUpCooldownSeconds(payload.remainingSeconds)
+        throw new Error(payload.error || 'Could not activate SELLUP.')
+      }
+
+      setSellUpCooldownSeconds(15 * 60)
+      const supabase = createClient()
+      const channel = supabase.channel(`chat-${chat.id}-sellup`)
+      channel.subscribe(async (status) => {
+        if (status !== 'SUBSCRIBED') return
+        await channel.send({
+          type: 'broadcast',
+          event: 'sellup',
+          payload: {
+            sellerId: session.eventUserId,
+            sellerName: partnerDisplayName,
+          },
+        })
+        void supabase.removeChannel(channel)
+      })
+    } catch (activationError) {
+      setSellUpError(activationError instanceof Error ? activationError.message : 'Could not activate SELLUP.')
+    }
+  }
+
+  async function openRandomSellUpVideo() {
+    if (!sellUpSellerId) return
+    setSellUpError(null)
+    try {
+      const response = await fetch(
+        `/api/events/${eventId}/posts?type=storefront&ownerId=${encodeURIComponent(sellUpSellerId)}`,
+        {
+          headers: { 'x-event-session-token': session?.sessionToken || '' },
+          cache: 'no-store',
+        },
+      )
+      const payload = await response.json() as {
+        posts?: Array<{ id: string; videoUrl: string; durationSeconds: number }>
+        error?: string
+      }
+      if (!response.ok || !Array.isArray(payload.posts) || payload.posts.length === 0) {
+        throw new Error(payload.error || 'This seller has no active STORE video.')
+      }
+      const randomPost = payload.posts[Math.floor(Math.random() * payload.posts.length)]
+      setSellUpVideo(randomPost)
+      setShowSellUpPrompt(false)
+    } catch (videoError) {
+      setSellUpError(videoError instanceof Error ? videoError.message : 'Could not open this STORE video.')
+      setShowSellUpPrompt(false)
+    }
+  }
+
+  async function chatUpFromSellUp() {
+    if (!sellUpSellerId || !session) return
+    setSellUpError(null)
+    try {
+      const response = await fetch('/api/chats/store-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventId,
+          eventUserId: session.eventUserId,
+          sessionToken: session.sessionToken,
+          sellerId: sellUpSellerId,
+        }),
+      })
+      const payload = await response.json() as { chatId?: string; error?: string }
+      if (!response.ok || !payload.chatId) throw new Error(payload.error || 'Could not open STORECHAT.')
+      setSellUpVideo(null)
+      router.push(`/show/${eventId}/chat/${payload.chatId}`)
+    } catch (chatError) {
+      setSellUpError(chatError instanceof Error ? chatError.message : 'Could not open STORECHAT.')
+    }
+  }
 
   const handleCandyLevelUp = useCallback((level: number, score: number) => {
     setLevelUpNotice(`Level ${level} unlocked · +5 points · ${score} total points`)
@@ -142,7 +349,7 @@ export default function ChatPage() {
           expiryRequestRef.current = `closed:${chat.id}`
           setChat((current) => current?.id === chat.id ? { ...current, is_active: false } : current)
         } catch (expiryError) {
-          console.error('Could not close expired TalkingStage:', expiryError)
+          console.error('Could not close expired CandySwap:', expiryError)
           setChatSendError('This conversation timed out but could not be closed on the server.')
         }
       })()
@@ -507,12 +714,20 @@ export default function ChatPage() {
         { event: 'INSERT', schema: 'public', table: 'messages', filter: `chat_id=eq.${chatId}` },
         (payload) => {
           const newMsg = payload.new as Message
+          if (session) {
+            markChatRead(
+              eventId,
+              session.eventUserId,
+              chatId,
+              chat?.chat_kind === 'store_chat' ? 'store' : 'social',
+            )
+          }
 
           if (newMsg.sender_id !== session?.eventUserId && session) {
             playBeep()
             showNotification(
               newMsg.message_type === 'candy_missed' ? 'A candy offer expired.' : newMsg.content,
-              partner?.username || 'Chat',
+              partnerDisplayName,
             )
           }
 
@@ -528,7 +743,7 @@ export default function ChatPage() {
 return () => {
        supabase.removeChannel(channel)
      }
-   }, [chat, chatId, session?.eventUserId, partner?.username])
+   }, [chat, chatId, session?.eventUserId, partnerDisplayName])
 
    // Real-time subscription for partner presence
    useEffect(() => {
@@ -683,8 +898,10 @@ return () => {
 
     if (error) {
       console.error('Send error:', error)
-      setChatSendError(error.message || 'Could not send this message.')
-      if (error.message.toLowerCase().includes('talkingstage has ended')) {
+      const candySwapEnded = ['talkingstage has ended', 'candyswap has ended']
+        .some((message) => error.message.toLowerCase().includes(message))
+      setChatSendError(candySwapEnded ? 'This CandySwap has ended.' : error.message || 'Could not send this message.')
+      if (candySwapEnded) {
         setChatClosed(true)
         setChatRemainingSeconds(0)
       }
@@ -1243,7 +1460,7 @@ function cancelReply() {
           <div className="relative h-10 w-10 shrink-0">
             <SelfieImage
               src={partner?.selfie_url}
-              alt={partner?.username || 'Partner'}
+               alt={partnerDisplayName}
               className="h-10 w-10 rounded-full object-cover"
               fallbackClassName="h-10 w-10 rounded-full bg-secondary flex items-center justify-center"
             />
@@ -1253,7 +1470,18 @@ function cancelReply() {
           </div>
 
            <div className="flex-1 min-w-0">
-             <h1 className="font-semibold text-foreground truncate">{partner?.username || 'Unknown'}</h1>
+             {isLockedIn ? (
+               <button
+                 type="button"
+                 onClick={openSaveNameDialog}
+                 className="max-w-full truncate text-left font-semibold text-foreground hover:text-primary"
+                 aria-label={`Rename ${partnerDisplayName}`}
+               >
+                 {partnerDisplayName}
+               </button>
+             ) : (
+               <h1 className="truncate font-semibold text-foreground">{partnerDisplayName}</h1>
+             )}
              <p className="text-xs text-muted-foreground">
                 {partner?.event_role === 'ambassador'
                   ? 'Ambassador'
@@ -1266,8 +1494,8 @@ function cancelReply() {
              {chat?.chat_kind === 'talking_stage' && chat.expires_at && (
                <p className={`text-xs ${chatClosed ? 'text-destructive' : 'text-muted-foreground'}`} role="status">
                  {chatClosed
-                   ? 'Talking Stage ended'
-                   : `Talking Stage · ${Math.floor((chatRemainingSeconds ?? 0) / 60)}:${String((chatRemainingSeconds ?? 0) % 60).padStart(2, '0')} left`}
+                   ? 'CandySwap ended'
+                   : `CandySwap · ${Math.floor((chatRemainingSeconds ?? 0) / 60)}:${String((chatRemainingSeconds ?? 0) % 60).padStart(2, '0')} left`}
                </p>
              )}
              {isLockedIn && (
@@ -1275,7 +1503,27 @@ function cancelReply() {
                  LOCKED IN · CandySwap complete
                </p>
              )}
+             {isStoreChat && (
+               <p className="text-xs font-semibold text-emerald-600" role="status">
+                 STORECHAT · Sales conversation
+               </p>
+             )}
            </div>
+
+          {isLockedIn && isCreator && session?.joinedViaQr !== true && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void activateSellUp()}
+                disabled={sellUpCooldownSeconds > 0}
+                className="h-9 shrink-0 rounded-full bg-emerald-400 px-3 text-[10px] font-black text-[#03100a] hover:bg-emerald-300 disabled:bg-white/10 disabled:text-white/35"
+              >
+                <ShoppingBag className="mr-1.5 h-4 w-4" />
+                {sellUpCooldownSeconds > 0
+                  ? `${Math.floor(sellUpCooldownSeconds / 60)}:${String(sellUpCooldownSeconds % 60).padStart(2, '0')}`
+                  : 'SELLUP'}
+              </Button>
+          )}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1288,6 +1536,33 @@ function cancelReply() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
+              {isLockedIn && (
+                <DropdownMenuItem onClick={openSaveNameDialog}>
+                  Save As
+                </DropdownMenuItem>
+              )}
+              {isStoreChat && (
+                <DropdownMenuItem
+                  onClick={async () => {
+                    if (!session) return
+                    const response = await fetch('/api/chats/store-chat', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        eventId,
+                        eventUserId: session.eventUserId,
+                        sessionToken: session.sessionToken,
+                        action: 'end',
+                        chatId,
+                      }),
+                    })
+                    if (response.ok) router.push(`/show/${eventId}`)
+                  }}
+                  className="text-destructive"
+                >
+                  End Chat
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => setShowReportDialog(true)}>
                 Report User
               </DropdownMenuItem>
@@ -1313,11 +1588,115 @@ function cancelReply() {
         />
       )}
 
+      {sellUpError && (
+        <p className="shrink-0 border-b border-red-400/20 bg-red-400/[0.08] px-3 py-2 text-center text-xs text-red-300" role="alert">
+          {sellUpError}
+        </p>
+      )}
+
+      {showSellUpPrompt && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <button
+            type="button"
+            onClick={() => void openRandomSellUpVideo()}
+            className="relative w-[min(21rem,calc(100%-1.5rem))] overflow-hidden rounded-[1.75rem] border border-cyan-300/60 bg-[#07191a] p-5 text-center shadow-[0_0_45px_rgba(34,211,238,0.28)]"
+          >
+            <p className="text-[10px] font-black uppercase tracking-[0.18em] text-cyan-300">SELLUP · Store prompt</p>
+            <ShoppingBag className="mx-auto mt-5 h-16 w-16 text-cyan-300" strokeWidth={1.5} />
+            <p className="mt-4 text-xl font-black leading-tight text-white">
+              Tap to see what I am selling
+            </p>
+            <p className="mt-2 text-xs text-white/55">{sellUpSellerName} is promoting a STORE video</p>
+            <span className="mt-4 inline-flex h-9 items-center gap-2 rounded-full border border-cyan-300/35 bg-cyan-300/10 px-4 text-xs font-bold text-cyan-200">
+              <Clock className="h-4 w-4" />
+              Vanishing in {sellUpSeconds}s
+            </span>
+          </button>
+        </div>
+      )}
+
+      {sellUpVideo && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/90 p-3 backdrop-blur-md">
+          <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-emerald-400/25 bg-[#0d1413] shadow-[0_24px_90px_rgba(16,185,129,0.20)]">
+            <div className="flex items-center justify-between px-3 py-2">
+              <p className="truncate text-xs font-bold text-white">{sellUpSellerName}</p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Close STORE video"
+                onClick={() => setSellUpVideo(null)}
+                className="h-8 w-8 rounded-full"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <video
+              src={sellUpVideo.videoUrl}
+              autoPlay
+              muted={false}
+              controls
+              playsInline
+              className="aspect-[4/5] max-h-[65dvh] w-full bg-black object-cover"
+            />
+            <div className="p-3">
+              <Button
+                type="button"
+                onClick={() => void chatUpFromSellUp()}
+                className="h-11 w-full rounded-full bg-emerald-400 text-sm font-black text-[#03100a] hover:bg-emerald-300"
+              >
+                <MessageCircle className="mr-2 h-4 w-4" />
+                CHAT UP
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isLockedIn && partner && (
+        <Dialog open={showSaveNameDialog} onOpenChange={setShowSaveNameDialog}>
+          <DialogContent className="w-[calc(100%-1.5rem)] max-w-sm rounded-2xl">
+            <DialogHeader>
+              <DialogTitle>Save As</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                Save a private name for {partner.username}. Only you will see it for this event.
+              </p>
+              <Input
+                value={savedNameDraft}
+                onChange={(event) => {
+                  setSavedNameDraft(event.target.value.slice(0, 40))
+                  setSavedNameError('')
+                }}
+                placeholder="Name you know them as"
+                maxLength={40}
+                autoFocus
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') savePartnerName()
+                }}
+              />
+              {savedNameError && (
+                <p className="text-xs text-destructive" role="alert">{savedNameError}</p>
+              )}
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" className="flex-1" onClick={() => setShowSaveNameDialog(false)}>
+                  Cancel
+                </Button>
+                <Button type="button" className="flex-1" onClick={savePartnerName}>
+                  Save
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
       {/* Report Dialog */}
       <Dialog open={showReportDialog} onOpenChange={setShowReportDialog}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Report {partner?.username}</DialogTitle>
+            <DialogTitle>Report {partnerDisplayName}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <Textarea
@@ -1337,7 +1716,7 @@ function cancelReply() {
       <Dialog open={showBlockDialog} onOpenChange={setShowBlockDialog}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Block {partner?.username}?</DialogTitle>
+            <DialogTitle>Block {partnerDisplayName}?</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
@@ -1385,9 +1764,9 @@ function cancelReply() {
                              ? 'Approval requested. Waiting for the Ambassador.'
                              : 'Request approval from this Ambassador in this chat.'
                          : partner.is_approved
-                           ? `${partner.username} is already approved.`
+                           ? `${partnerDisplayName} is already approved.`
                            : approvalState.request?.status === 'pending'
-                             ? `${partner.username} requested approval to join.`
+                             ? `${partnerDisplayName} requested approval to join.`
                              : 'No approval request is waiting.'}
                      </p>
                      {approvalError && (
@@ -1424,7 +1803,7 @@ function cancelReply() {
         {messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center p-8">
             <p className="text-muted-foreground">
-              Start the conversation! Say hi to {partner?.username}.
+              Start the conversation! Say hi to {partnerDisplayName}.
             </p>
           </div>
         ) : (
@@ -1441,8 +1820,8 @@ function cancelReply() {
                     role="note"
                   >
                     {isOwn
-                      ? `Your ${message.content} candy offer to ${partner?.username || 'your chat partner'} expired.`
-                      : `You missed a ${message.content} candy from ${partner?.username || 'your chat partner'}.`}
+                      ? `Your ${message.content} candy offer to ${partnerDisplayName} expired.`
+                      : `You missed a ${message.content} candy from ${partnerDisplayName}.`}
                     <span className="ml-2 text-[10px] text-amber-100/50">
                       {new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
@@ -1522,7 +1901,7 @@ function cancelReply() {
         {chatSendError && <p className="mb-2 text-sm text-destructive" role="alert">{chatSendError}</p>}
         {chatClosed && (
           <p className="mb-3 text-center text-sm text-muted-foreground" role="status">
-            This five-minute Talking Stage has ended.
+            This five-minute CandySwap has ended.
           </p>
         )}
         {isLockedIn && (
@@ -1531,11 +1910,11 @@ function cancelReply() {
             <p className="mt-1 text-xs text-emerald-700">CandySwap is complete with this person. Voice and video are now unlocked.</p>
           </div>
         )}
-        {!chatClosed && isLockedIn === false && session && partner && chat && !candyGameComplete && (
+        {!chatClosed && isLockedIn === false && isStoreChat === false && session && partner && chat && !candyGameComplete && (
           <CandyMatchGame
             chatId={chat.id}
             sessionToken={session.sessionToken}
-            partnerName={partner.username}
+            partnerName={partnerDisplayName}
             hasQrFeedAccess={session.joinedViaQr === true}
             onOpenChat={(offerChatId) => router.push(`/show/${eventId}/chat/${offerChatId}`)}
             onCompletionChange={setCandyGameComplete}

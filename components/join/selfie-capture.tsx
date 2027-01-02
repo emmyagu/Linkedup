@@ -46,7 +46,7 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
   const isProofCapture = capturePurpose === 'proof'
   const recordingDuration = capturePurpose === 'storefront'
     ? 15
-    : capturePurpose === 'proof'
+    : isProofCapture
       ? 15
     : variant === 'peep' && facingMode === 'environment'
       ? 9
@@ -326,7 +326,7 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
             </div>
           )}
           <h1 className={`font-semibold tracking-tight ${isCircleVariant ? 'text-3xl sm:text-4xl' : 'text-2xl text-foreground'}`}>
-            {capturePurpose === 'proof'
+            {isProofCapture
               ? 'Record your proof'
               : capturePurpose === 'dump'
               ? 'Record for DUMP'
@@ -341,7 +341,7 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
           <p className={`text-sm ${isCircleVariant ? 'text-zinc-400' : 'text-muted-foreground'}`}>
             {username
               ? <>Introduce yourself, <span className="text-primary">{username}</span></>
-              : capturePurpose === 'proof'
+              : isProofCapture
                 ? 'Choose selfie or back cam. Stop whenever you are ready, or let the timer finish.'
               : capturePurpose === 'dump'
                 ? 'Choose a 3-second front-camera clip or a 9-second back-camera video.'
@@ -349,7 +349,7 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
                   ? 'Record a 9-second video with your back camera.'
                   : capturePurpose === 'chat'
                     ? 'Choose a 3-second front-camera clip or a 9-second back-camera video to send in this chat.'
-                  : capturePurpose === 'proof'
+                  : isProofCapture
                     ? 'Choose a 3-second selfie or a 9-second back-camera video.'
                   : variant === 'peep'
                     ? 'Choose a 3-second selfie or a 9-second back-camera video.'
@@ -548,7 +548,7 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
                   {capturePurpose !== 'shop' && (
                     <Button
                       variant="ghost"
-                      aria-label={capturePurpose === 'proof'
+                      aria-label={isProofCapture
                         ? 'Record a selfie for up to 15 seconds'
                         : capturePurpose === 'chat'
                           ? 'Record a 3-second front-camera video'
@@ -646,7 +646,7 @@ export function SelfieCapture({ variant = 'default', purpose, recordOnCameraChoi
                     ? 'Post to SHOP'
                     : capturePurpose === 'peep'
                       ? 'Publish Proof'
-                      : capturePurpose === 'proof'
+                      : isProofCapture
                         ? 'Publish Proof'
                       : 'Use Video'}
               </Button>

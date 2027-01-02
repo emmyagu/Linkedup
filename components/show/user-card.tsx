@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { ArrowLeft, ArrowRight, Candy, Check, Crown, MapPin, MessageCircle, Music2, Store, User, Users } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Candy, Check, Crown, MapPin, MessageCircle, Music2, Store, User, Users } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import type { EventUser } from '@/lib/types'
+import { getSavedUserName } from '@/lib/utils/user-names'
 
 type ProfileStats = {
   level: number
@@ -212,6 +213,9 @@ interface UserCardProps {
   onOpenCrown: () => void
   onOpenSquad: () => void
   squadCount: number
+  unreadSocialCount?: number
+  unreadStoreCount?: number
+  crownBadgeActive?: boolean
   canChat: boolean
   canGiveStay: boolean
   canReclaimStay: boolean
@@ -232,6 +236,9 @@ export function UserCard({
   onOpenCrown,
   onOpenSquad,
   squadCount,
+  unreadSocialCount = 0,
+  unreadStoreCount = 0,
+  crownBadgeActive = false,
   canChat,
   canGiveStay,
   canReclaimStay,
@@ -250,6 +257,7 @@ export function UserCard({
   const hasStay = Boolean(user.stay_granted_at || user.stay_earned_at)
   const isOnline = user.is_active && !user.last_seen
   const isApproved = user.is_approved === true && user.guest_state === 'approved'
+  const displayName = getSavedUserName(eventId, viewerUserId, user.id, user.username)
   const userStatus = isOnline
     ? 'Online'
     : user.last_seen
@@ -347,7 +355,7 @@ export function UserCard({
         <div className="rounded-[1.75rem] border border-white/10 bg-gradient-to-b from-[#101719] via-[#080b0c] to-[#050708] p-3 shadow-[0_24px_70px_rgba(0,0,0,0.45)] sm:p-4">
         <div className="mb-2 space-y-1.5 text-center">
           <h2 className="max-w-full truncate text-xl font-bold tracking-tight text-white sm:text-2xl">
-            {user.username}
+            {displayName}
           </h2>
           <div className="mx-auto inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[9px] font-semibold text-emerald-300">
             {isApproved ? <Check className="size-3 shrink-0" /> : <User className="size-3 shrink-0" />}
@@ -357,12 +365,12 @@ export function UserCard({
         <button
           type="button"
           onClick={openProfile}
-          aria-label={`View ${user.username}'s profile`}
+          aria-label={`View ${displayName}'s profile`}
           className="relative mx-auto block aspect-square w-full max-w-56 overflow-hidden rounded-full bg-[#07130f] shadow-[0_0_34px_rgba(0,255,140,0.25)] ring-[3px] ring-emerald-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200 sm:max-w-64"
         >
           <SelfieImage
             src={user.selfie_url}
-            alt={user.username}
+            alt={displayName}
             className="h-full w-full rounded-full object-cover"
           />
           {isOnline && (
@@ -397,7 +405,7 @@ export function UserCard({
             <Button
               type="button"
               onClick={onOpenStore}
-              className="h-8 rounded-full px-5 bg-gradient-to-r from-emerald-500 to-green-400 text-[10px] font-bold text-black shadow-[0_0_18px_rgba(16,185,129,0.2)] hover:brightness-110 sm:h-9 sm:px-6 sm:text-xs"
+              className="h-10 rounded-full border border-emerald-200/30 bg-gradient-to-r from-emerald-500 to-green-400 px-6 text-xs font-black text-black shadow-[0_0_24px_rgba(16,185,129,0.38)] hover:brightness-110 sm:h-11 sm:px-8 sm:text-sm"
             >
               <Store className="size-3.5" />
               STORE
@@ -455,24 +463,34 @@ export function UserCard({
           <button
             type="button"
             onClick={onOpenCrown}
-            className="min-w-0 min-h-14 rounded-xl border border-amber-300/25 bg-gradient-to-br from-amber-500/20 to-yellow-500/5 p-2.5 text-left transition-colors hover:border-amber-200/50 hover:bg-amber-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          className="relative min-w-0 min-h-[76px] rounded-xl border border-amber-300/25 bg-gradient-to-br from-amber-500/20 to-yellow-500/5 p-3 text-left transition-colors hover:border-amber-200/50 hover:bg-amber-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 sm:min-h-20 sm:p-3.5"
           >
+          {crownBadgeActive && (
+            <span className="absolute right-2 top-2 grid h-6 w-6 place-items-center rounded-full border-2 border-[#07130f] bg-amber-300 text-[#07130f]">
+              <ArrowLeftRight className="h-3 w-3" />
+            </span>
+          )}
             <div className="flex items-center gap-1.5 text-amber-200">
-              <Crown className="size-3.5 shrink-0" />
-              <span className="text-[9px] font-bold tracking-wide">CROWN</span>
+              <Crown className="size-4 shrink-0 sm:size-[18px]" />
+              <span className="text-[11px] font-bold tracking-wide sm:text-xs">CROWN</span>
             </div>
-            <p className="mt-1 truncate text-[9px] text-white/60">Tap to see race</p>
+            <p className="mt-1 truncate text-[10px] text-white/60 sm:text-[11px]">Tap to see race</p>
           </button>
           <button
             type="button"
             onClick={onOpenSquad}
-            className="min-w-0 min-h-14 rounded-xl border border-emerald-400/25 bg-gradient-to-br from-emerald-500/20 to-green-500/5 p-2.5 text-left transition-colors hover:border-emerald-300/50 hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+            className="relative min-w-0 min-h-[76px] rounded-xl border border-emerald-400/25 bg-gradient-to-br from-emerald-500/20 to-green-500/5 p-3 text-left transition-colors hover:border-emerald-300/50 hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 sm:min-h-20 sm:p-3.5"
           >
+            {unreadSocialCount > 0 && (
+              <span className="absolute right-2 top-2 grid h-6 min-w-6 place-items-center rounded-full border-2 border-[#07130f] bg-red-500 px-1 text-[10px] font-black text-white">
+                {unreadSocialCount > 99 ? '99+' : unreadSocialCount}
+              </span>
+            )}
             <div className="flex items-center gap-1.5 text-emerald-200">
-              <Users className="size-3.5 shrink-0" />
-              <span className="text-[9px] font-bold tracking-wide">SQUAD</span>
+              <Users className="size-4 shrink-0 sm:size-[18px]" />
+              <span className="text-[11px] font-bold tracking-wide sm:text-xs">SQUAD</span>
             </div>
-            <p className="mt-1 truncate text-[9px] text-white/60">
+            <p className="mt-1 truncate text-[10px] text-white/60 sm:text-[11px]">
               {squadCount ? `${squadCount} active chats` : 'Tap to see chats'}
             </p>
           </button>
@@ -482,18 +500,18 @@ export function UserCard({
       <Dialog open={isProfileOpen} onOpenChange={setIsProfileOpen}>
         <DialogContent className="max-h-[85dvh] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto rounded-3xl border-white/10 bg-[#100d15] p-4 text-white sm:p-5">
           <DialogHeader className="sr-only">
-            <DialogTitle>{user.username}</DialogTitle>
-            <DialogDescription>Live profile details for {user.username}</DialogDescription>
+            <DialogTitle>{displayName}</DialogTitle>
+            <DialogDescription>Live profile details for {displayName}</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col items-center text-center">
             <div className="h-20 w-20 overflow-hidden rounded-full ring-[3px] ring-emerald-400 shadow-[0_0_26px_rgba(16,185,129,0.45)]">
               <SelfieImage
                 src={user.selfie_url}
-                alt={user.username}
+                alt={displayName}
                 className="h-full w-full object-cover"
               />
             </div>
-            <h2 className="mt-2 text-lg font-bold">{user.username}</h2>
+            <h2 className="mt-2 text-lg font-bold">{displayName}</h2>
             <Badge className="mt-1 border-emerald-400/25 bg-emerald-400/10 text-[10px] text-emerald-300 hover:bg-emerald-400/10">
               {profileStatus}
             </Badge>
@@ -537,7 +555,7 @@ export function UserCard({
                 preload="none"
                 src={mood.audioUrl}
                 className="h-9 w-full"
-                aria-label={`${user.username}'s MOOD voice note`}
+                aria-label={`${displayName}'s MOOD voice note`}
               />
             </div>
           )}

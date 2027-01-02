@@ -59,7 +59,7 @@ export interface Chat {
   user2_id: string
   is_active: boolean
   created_at: string
-  chat_kind?: 'talking_stage' | 'lock_in'
+  chat_kind?: 'talking_stage' | 'lock_in' | 'store_chat'
   expires_at?: string | null
   timer_paused_at?: string | null
   timer_paused_seconds?: number

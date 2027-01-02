@@ -6,6 +6,8 @@ import { Candy, ChevronDown, Clock3, LockKeyhole, MessageCircle, Users } from "l
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { createClient } from "@/lib/supabase/client"
 import type { Chat as ChatRecord, Event, EventUser } from "@/lib/types"
+import { getSavedUserName } from "@/lib/utils/user-names"
+import { markChatRead } from "@/lib/utils/notification-badges"
 
 interface Chat {
   id: string
@@ -14,7 +16,7 @@ interface Chat {
   user2_id: string
   created_at: string
   is_active: boolean
-  chat_kind?: "talking_stage" | "lock_in" | null
+  chat_kind?: "talking_stage" | "lock_in" | "store_chat" | null
   expires_at?: string | null
   lastMessage?: string
   lastMessageAt?: string
@@ -136,14 +138,14 @@ export function ChatList({
   useEffect(() => {
     if (!sessionToken) return
 
-    const expiredTalkingStages = chats.filter(
+    const expiredCandySwaps = chats.filter(
       (chat) =>
         chat.chat_kind !== "lock_in" &&
         chat.expires_at &&
         getRemainingSeconds(chat.expires_at, now) === 0,
     )
 
-    for (const chat of expiredTalkingStages) {
+    for (const chat of expiredCandySwaps) {
       if (expiryRequests.current.has(chat.id)) continue
       expiryRequests.current.add(chat.id)
 
@@ -188,6 +190,15 @@ export function ChatList({
   const moreChatsCount = shownChats.length - displayedChats.length
 
   const openChat = (chatId: string) => {
+    const chat = chats.find((item) => item.id === chatId)
+    if (chat) {
+      markChatRead(
+        event.id,
+        currentUser.id,
+        chatId,
+        chat.chat_kind === "store_chat" ? "store" : "social",
+      )
+    }
     router.push(`/show/${event.id}/chat/${chatId}`)
   }
 
@@ -242,7 +253,7 @@ export function ChatList({
             }`}
           >
             <MessageCircle className="h-3 w-3" />
-            TALKING STAGE
+            CANDYSWAP
             <span className={`rounded-full px-1.5 py-0.5 text-[9px] ${
               activeTab === "talking_stage" ? "bg-black/10" : "bg-white/10"
             }`}>{talkingChats.length}</span>
@@ -284,7 +295,7 @@ export function ChatList({
                 ? <LockKeyhole className="mb-3 h-6 w-6 text-white/25" />
                 : <MessageCircle className="mb-3 h-6 w-6 text-white/25" />}
               <p className="text-sm font-semibold text-white/75">
-                {activeTab === "lock_in" ? "No locked-in chats yet" : "No active talking stages"}
+                {activeTab === "lock_in" ? "No locked-in chats yet" : "No active CandySwaps"}
               </p>
               <p className="mt-1 max-w-xs text-xs text-white/40">
                 {activeTab === "lock_in"
@@ -296,16 +307,18 @@ export function ChatList({
             displayedChats.map((chat) => {
               const remainingSeconds = getRemainingSeconds(chat.expires_at, now)
               const partner = chat.partner
-              const partnerName = partner?.username || "Event member"
               const isLockedIn = chat.chat_kind === "lock_in"
+              const partnerName = partner
+                ? getSavedUserName(event.id, currentUser.id, partner.id, partner.username)
+                : "Event member"
               const progress = Math.min(100, Math.max(0, ((300 - remainingSeconds) / 300) * 100))
               const subtitle = isLockedIn
                 ? chat.lastMessage === "No messages yet"
                   ? "Locked In · Voice and video unlocked"
                   : `Locked In · ${chat.lastMessage}`
                 : chat.lastMessage === "No messages yet"
-                  ? "Talking Stage · Say hi and swap Candy"
-                  : `Talking Stage · ${chat.lastMessage}`
+                  ? "CandySwap · Say hi and swap Candy"
+                  : `CandySwap · ${chat.lastMessage}`
 
               return (
                 <div
@@ -355,7 +368,7 @@ export function ChatList({
                     <div
                       className="mx-3 mb-2 h-1 overflow-hidden rounded-full bg-white/[0.08]"
                       role="progressbar"
-                      aria-label="Talking Stage time elapsed"
+                      aria-label="CandySwap time elapsed"
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={Math.round(progress)}
@@ -379,7 +392,7 @@ export function ChatList({
             >
               {showAll
                 ? "Show fewer"
-                : `${moreChatsCount} more in ${activeTab === "talking_stage" ? "Talking Stage" : "Locked In"}`}
+                : `${moreChatsCount} more in ${activeTab === "talking_stage" ? "CandySwap" : "Locked In"}`}
               <ChevronDown className={`h-3 w-3 transition-transform ${showAll ? "rotate-180" : ""}`} />
             </button>
           )}

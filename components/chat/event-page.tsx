@@ -62,7 +62,7 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
           const url = URL.createObjectURL(blob)
           const link = document.createElement('a')
           link.href = url
-          link.download = `LinkedUp-${event?.event_code || 'QR'}.png`
+          link.download = `CandySwap-${event?.event_code || 'QR'}.png`
           document.body.appendChild(link)
           link.click()
           document.body.removeChild(link)
@@ -345,7 +345,7 @@ export default function EventDetailsPage({ params }: { params: Promise<{ id: str
       try {
         await navigator.share({
           title: event.show_name,
-          text: `Join ${event.show_name} on LinkedUp!`,
+          text: `Join ${event.show_name} on CandySwap!`,
           url,
         })
       } catch {}

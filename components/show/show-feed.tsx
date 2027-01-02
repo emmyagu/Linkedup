@@ -26,12 +26,37 @@ import {
 
 import type { Event, EventUser, UserSession, Chat } from '@/lib/types'
 import { clearLocalSession } from '@/lib/utils/session'
+import { getSavedUserName } from '@/lib/utils/user-names'
+import {
+  addUnreadMessage,
+  clearExpiredTalkingStageUnread,
+  getChatReadTimestamp,
+  getCrownBadgeState,
+  getUnreadBadgeCount,
+  markChatRead,
+  setCrownBadgeState,
+  updateCrownBadgeSnapshot,
+} from '@/lib/utils/notification-badges'
 
 interface BroadcastMessage {
   id: string
   content: string
   sender_name: string
   created_at: string
+}
+
+interface BillboardPost {
+  id: string
+  sender_id: string
+  kind: 'shoutout' | 'notice'
+  title: string | null
+  content: string | null
+  audio_url: string | null
+  scope_type: 'global' | 'ambassador'
+  scope_id: string | null
+  created_at: string
+  expires_at: string | null
+  sender: { id: string; username: string; selfie_url: string | null }
 }
 
 interface BlockedUserRelation {
@@ -93,6 +118,9 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
   const [storefrontOwnerId, setStorefrontOwnerId] = useState<string | null>(null)
   const [chats, setChats] = useState<Chat[]>([])
   const [chatsWithMessages, setChatsWithMessages] = useState<Set<string>>(new Set())
+  const [unreadSocialCount, setUnreadSocialCount] = useState(0)
+  const [unreadStoreCount, setUnreadStoreCount] = useState(0)
+  const [crownBadgeActive, setCrownBadgeActive] = useState(false)
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState<string | null>(null)
   const [profileStats, setProfileStats] = useState<{ level: number; score: number; squadCount: number } | null>(null)
@@ -112,6 +140,11 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
   const notificationPermissionRef = useRef(notificationPermission)
 
   const [broadcastMessages, setBroadcastMessages] = useState<BroadcastMessage[]>([])
+  const [billboardPosts, setBillboardPosts] = useState<BillboardPost[]>([])
+
+  const getDisplayName = useCallback((targetUserId: string, fallback: string) => {
+    return getSavedUserName(event.id, currentUser.id, targetUserId, fallback)
+  }, [event.id, currentUser.id])
 
   useEffect(() => {
     notificationPermissionRef.current = notificationPermission
@@ -223,7 +256,7 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
     }
   }, [event.id, currentUser.id])
 
-  async function handleStartChat(targetUser: Pick<EventUser, 'id'>): Promise<boolean> {
+  async function handleStartChat(targetUser: Pick<EventUser, 'id'>, chatKind: 'talking_stage' | 'store_chat' = 'talking_stage'): Promise<boolean> {
     const blockedRelations = await loadBlockedRelations()
     if (!blockedRelations) return false
     const blockedRelation = blockedRelations.find((relation) =>
@@ -239,6 +272,7 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
       .from('chats')
       .select('id, is_active')
       .eq('event_id', event.id)
+      .eq('chat_kind', chatKind)
       .eq('is_active', true)
       .or(
         `and(user1_id.eq.${currentUser.id},user2_id.eq.${targetUser.id}),and(user1_id.eq.${targetUser.id},user2_id.eq.${currentUser.id})`
@@ -268,6 +302,8 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
         event_id: event.id,
         user1_id: currentUser.id,
         user2_id: targetUser.id,
+        chat_kind: chatKind,
+        expires_at: chatKind === 'store_chat' ? null : undefined,
       })
       .select('id')
       .single()
@@ -305,7 +341,7 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
     }
     if (!owner) throw new Error('This seller is no longer available.')
 
-    const opened = await handleStartChat(owner)
+    const opened = await handleStartChat(owner, 'store_chat')
     if (!opened) throw new Error('Could not start this chat.')
   }
 
@@ -494,6 +530,36 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
 
     setChats(myChats)
 
+    const unreadChatIds = myChats.map((chat) => chat.id)
+    if (unreadChatIds.length > 0) {
+      const { data: unreadMessages } = await supabase
+        .from('messages')
+        .select('id, chat_id, sender_id, created_at')
+        .in('chat_id', unreadChatIds)
+        .neq('sender_id', currentUser.id)
+        .order('created_at', { ascending: false })
+        .limit(500)
+
+      const chatById = new Map(myChats.map((chat) => [chat.id, chat]))
+      for (const message of unreadMessages ?? []) {
+        const chat = chatById.get(message.chat_id)
+        if (!chat) continue
+        if (chat.chat_kind === 'talking_stage') {
+          if (!chat.expires_at || Date.parse(chat.expires_at) <= Date.now()) {
+            clearExpiredTalkingStageUnread(event.id, currentUser.id, chat.id)
+            continue
+          }
+        }
+        const timestamp = getChatReadTimestamp(event.id, currentUser.id, chat.id)
+        if (timestamp && Date.parse(message.created_at) <= Date.parse(timestamp)) continue
+        const kind = chat.chat_kind === 'store_chat' ? 'store' : 'social'
+        addUnreadMessage(event.id, currentUser.id, chat.id, message.id, kind)
+      }
+    }
+
+    setUnreadSocialCount(getUnreadBadgeCount(event.id, currentUser.id, 'social'))
+    setUnreadStoreCount(getUnreadBadgeCount(event.id, currentUser.id, 'store'))
+
     // Check which chats have at least one message
     const chatIds = myChats.map(c => c.id)
     if (chatIds.length > 0) {
@@ -577,6 +643,96 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
   }, [event.id, currentUser.id, loadChats])
 
   useEffect(() => {
+    if (chats.length === 0) return
+
+    const supabase = createClient()
+    const chatById = new Map(chats.map((chat) => [chat.id, chat]))
+    const channel = supabase
+      .channel(`event-messages-${event.id}-${currentUser.id}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages' },
+        (payload) => {
+          const message = payload.new as { id: string; chat_id: string; sender_id: string; created_at: string }
+          if (message.sender_id === currentUser.id) return
+          const chat = chatById.get(message.chat_id)
+          if (!chat || !chat.is_active) return
+          if (chat.chat_kind === 'talking_stage' && chat.expires_at && Date.parse(chat.expires_at) <= Date.now()) {
+            clearExpiredTalkingStageUnread(event.id, currentUser.id, chat.id)
+            setUnreadSocialCount(getUnreadBadgeCount(event.id, currentUser.id, 'social'))
+            return
+          }
+
+          if (window.location.pathname.includes(`/chat/${chat.id}`)) {
+            markChatRead(
+              event.id,
+              currentUser.id,
+              chat.id,
+              chat.chat_kind === 'store_chat' ? 'store' : 'social',
+            )
+          } else {
+            addUnreadMessage(
+              event.id,
+              currentUser.id,
+              chat.id,
+              message.id,
+              chat.chat_kind === 'store_chat' ? 'store' : 'social',
+            )
+          }
+          setUnreadSocialCount(getUnreadBadgeCount(event.id, currentUser.id, 'social'))
+          setUnreadStoreCount(getUnreadBadgeCount(event.id, currentUser.id, 'store'))
+        },
+      )
+      .subscribe()
+
+    return () => {
+      void supabase.removeChannel(channel)
+    }
+  }, [chats, event.id, currentUser.id])
+
+  useEffect(() => {
+    setUnreadSocialCount(getUnreadBadgeCount(event.id, currentUser.id, 'social'))
+    setUnreadStoreCount(getUnreadBadgeCount(event.id, currentUser.id, 'store'))
+    setCrownBadgeActive(getCrownBadgeState(event.id, currentUser.id))
+
+    const syncCrown = async () => {
+      try {
+        const response = await fetch(
+          `/api/events/${event.id}/crown?userId=${encodeURIComponent(currentUser.id)}`,
+          {
+            headers: { 'x-event-session-token': session.sessionToken },
+            cache: 'no-store',
+          },
+        )
+        const payload = await response.json() as {
+          top?: { id: string } | null
+          current?: { rank: number } | null
+        }
+        if (!response.ok) return
+        updateCrownBadgeSnapshot(
+          event.id,
+          currentUser.id,
+          payload.current?.rank ?? null,
+          payload.top?.id ?? null,
+        )
+        setCrownBadgeActive(getCrownBadgeState(event.id, currentUser.id))
+      } catch {
+        // Badge updates remain local if standings are temporarily unavailable.
+      }
+    }
+
+    void syncCrown()
+    const interval = window.setInterval(syncCrown, 10_000)
+    return () => window.clearInterval(interval)
+  }, [event.id, currentUser.id, session.sessionToken])
+
+  useEffect(() => {
+    if (!showCrown) return
+    setCrownBadgeState(event.id, currentUser.id, false)
+    setCrownBadgeActive(false)
+  }, [showCrown, event.id, currentUser.id])
+
+  useEffect(() => {
     const supabase = createClient()
     const syncCurrentUser = async () => {
       const { data, error } = await supabase
@@ -645,6 +801,41 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
   useEffect(() => {
     const supabase = createClient()
 
+    async function loadBillboard() {
+      try {
+        const response = await fetch(`/api/events/${event.id}/billboard`, {
+          headers: {
+            'x-event-session-token': session.sessionToken,
+            'x-event-user-id': session.eventUserId,
+          },
+          cache: 'no-store',
+        })
+        const payload = await response.json() as { posts?: BillboardPost[] }
+        if (response.ok && Array.isArray(payload.posts)) setBillboardPosts(payload.posts)
+      } catch {
+        // The Billboard will retry with the realtime subscription.
+      }
+    }
+
+    void loadBillboard()
+    const channel = supabase
+      .channel(`event-${event.id}-billboard`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'event_billboard_posts', filter: `event_id=eq.${event.id}` },
+        () => void loadBillboard(),
+      )
+      .subscribe()
+    const interval = window.setInterval(loadBillboard, 15_000)
+    return () => {
+      window.clearInterval(interval)
+      void supabase.removeChannel(channel)
+    }
+  }, [event.id, session.eventUserId, session.sessionToken])
+
+  useEffect(() => {
+    const supabase = createClient()
+
     async function fetchLatestBroadcast() {
       try {
         const { data: latest } = await supabase
@@ -671,7 +862,11 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
             .eq('event_id', event.id)
             .eq('id', msg.sender_id)
             .single()
-          if (sender?.username) senderName = sender.username
+          if (sender?.username) {
+            senderName = msg.sender_id
+              ? getDisplayName(msg.sender_id, sender.username)
+              : sender.username
+          }
         }
 
         setBroadcastMessages([
@@ -716,7 +911,11 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
                 .eq('event_id', event.id)
                 .eq('id', msg.sender_id)
                 .single()
-              if (sender?.username) senderName = sender.username
+              if (sender?.username) {
+                senderName = msg.sender_id
+                  ? getDisplayName(msg.sender_id, sender.username)
+                  : sender.username
+              }
             }
           } catch {
             // ignore
@@ -890,6 +1089,63 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
 
   return (
     <main className={`${showChats || showCrown ? 'h-dvh min-h-0 overflow-hidden' : 'min-h-dvh'} flex flex-col bg-[#030506] text-white`}>
+      {(() => {
+        const latestNotice = billboardPosts.find(
+          (post) => post.kind === 'notice'
+            && Date.now() - Date.parse(post.created_at) < 5_000,
+        )
+        const shoutOuts = billboardPosts
+          .filter((post) => post.kind === 'shoutout')
+          .slice(0, 6)
+
+        return (
+          <>
+            {latestNotice && (
+              <div
+                className="fixed inset-0 z-[75] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+                role="dialog"
+                aria-modal="true"
+                aria-label={latestNotice.title || 'Notice'}
+              >
+                <div className="w-[min(24rem,calc(100%-1.5rem))] rounded-[1.75rem] border border-cyan-300/60 bg-[#07191a] p-5 text-center shadow-[0_0_55px_rgba(34,211,238,0.24)]">
+                  <p className="text-[10px] font-black uppercase tracking-[0.18em] text-cyan-300">Billboard Notice</p>
+                  <h2 className="mt-3 text-2xl font-black text-white">{latestNotice.title || 'Notice'}</h2>
+                  {latestNotice.content && (
+                    <p className="mt-3 text-sm leading-relaxed text-white/80">{latestNotice.content}</p>
+                  )}
+                  {latestNotice.audio_url && (
+                    <audio
+                      className="mt-4 h-10 w-full"
+                      src={latestNotice.audio_url}
+                      controls
+                      autoPlay
+                      preload="metadata"
+                    />
+                  )}
+                  <p className="mt-4 text-xs text-cyan-200/70">
+                    {Math.max(1, 5 - Math.floor((Date.now() - Date.parse(latestNotice.created_at)) / 1000))}s
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {!latestNotice && !showChats && !showCrown && shoutOuts.length > 0 && (
+              <div className="pointer-events-none fixed left-1/2 top-[5.75rem] z-30 w-[calc(100%-1.5rem)] max-w-md space-y-1">
+                {shoutOuts.slice(0, 3).map((post) => (
+                  <div
+                    key={post.id}
+                    className="rounded-xl border border-cyan-300/20 bg-[#07191a]/95 px-3 py-2 shadow-lg backdrop-blur-md"
+                  >
+                    <p className="text-[9px] font-black uppercase tracking-wide text-cyan-300">Shout-Out · {post.sender.username}</p>
+                    <p className="mt-0.5 truncate text-xs text-white/85">{post.content}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )
+      })()}
+
       {/* Broadcast Messages Popup Stack */}
       {broadcastMessages.length > 0 && (
         <div className="fixed top-20 right-4 left-4 md:right-auto md:left-auto md:max-w-sm z-50 space-y-2">
@@ -936,7 +1192,7 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
             <Button
               type="button"
               variant="ghost"
-              className="h-8 rounded-full border border-white/10 px-3 text-[9px] font-medium text-white/55 hover:border-red-400/20 hover:bg-red-400/10 hover:text-red-200"
+              className="h-9 shrink-0 whitespace-nowrap rounded-full border border-red-500 bg-white px-3 text-[10px] font-bold text-red-600 shadow-sm transition-colors hover:border-red-600 hover:bg-red-50 hover:text-red-700 sm:h-8 sm:px-3.5 sm:text-xs"
               onClick={() => {
                 clearLocalSession()
                 router.replace('/')
@@ -1001,7 +1257,7 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
         </p>
       )}
 
-      {guestState === 'waiting_room' && !showApprovals ? (
+      {guestState === 'waiting_room' && !showApprovals && !activeSocialFeed ? (
         <section className="relative flex flex-1 items-center justify-center overflow-y-auto px-4 py-6 sm:px-6 sm:py-8">
           <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
             <div className="absolute left-1/2 top-1/4 h-64 w-64 -translate-x-1/2 rounded-full bg-emerald-500/[0.07] blur-3xl" />
@@ -1155,7 +1411,11 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
           currentUserId={currentUser.id}
           canRecord={Boolean(liveCurrentUser.candy_completed_at)}
           ownerId={moodOwnerId}
-          ownerName={moodOwnerId === liveCurrentUser.id ? liveCurrentUser.username : users.find((user) => user.id === moodOwnerId)?.username}
+          ownerName={
+            moodOwnerId === liveCurrentUser.id
+              ? liveCurrentUser.username
+              : getDisplayName(moodOwnerId || '', users.find((user) => user.id === moodOwnerId)?.username || 'Event member')
+          }
           onClose={() => {
             setActiveSocialFeed(null)
             setMoodOwnerId(null)
@@ -1167,9 +1427,14 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
           sessionToken={session.sessionToken}
           currentUserId={currentUser.id}
           ownerId={storefrontOwnerId}
-          ownerName={storefrontOwnerId === liveCurrentUser.id ? liveCurrentUser.username : users.find((user) => user.id === storefrontOwnerId)?.username}
+          ownerName={
+            storefrontOwnerId === liveCurrentUser.id
+              ? liveCurrentUser.username
+              : getDisplayName(storefrontOwnerId || '', users.find((user) => user.id === storefrontOwnerId)?.username || 'Event member')
+          }
           canManage={
             Boolean(liveCurrentUser.candy_completed_at)
+            && liveCurrentUser.is_approved === true
             && (!storefrontOwnerId || storefrontOwnerId === currentUser.id)
           }
           onTalk={handleTalkToStoreOwner}
@@ -1247,7 +1512,9 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="truncate font-semibold">{attendee.username}</span>
+                        <span className="truncate font-semibold">
+                          {attendee.id === currentUser.id ? attendee.username : getDisplayName(attendee.id, attendee.username)}
+                        </span>
                         {attendee.id === currentUser.id && (
                           <span className="text-xs text-muted-foreground">You</span>
                         )}
@@ -1306,7 +1573,9 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
                       fallbackClassName="w-10 h-10 rounded-full bg-muted/50 flex items-center justify-center"
                     />
                     <div>
-                      <div className="font-semibold">{u.username}</div>
+                      <div className="font-semibold">
+                        {u.id === currentUser.id ? u.username : getDisplayName(u.id, u.username)}
+                      </div>
                       {u.location && (
                         <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
                           <MapPin className="h-3 w-3" />
@@ -1337,7 +1606,7 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
           {users.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
               <div className="w-20 h-20 rounded-full bg-primary/10 p-3 flex items-center justify-center mb-4 overflow-hidden">
-                <Image src="/logo.png" alt="LinkedUp" width={64} height={64} className="object-contain" priority />
+                <Image src="/logo.png" alt="CandySwap" width={64} height={64} className="object-contain" priority />
               </div>
             </div>
           ) : (
@@ -1382,6 +1651,9 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
                     setShowChats(true)
                   }}
                   squadCount={chatsWithMessages.size}
+                  unreadSocialCount={unreadSocialCount}
+                  unreadStoreCount={unreadStoreCount}
+                  crownBadgeActive={crownBadgeActive}
                   canChat={currentViewUser.guest_state !== 'waiting_room'}
                   canGiveStay={
                     liveCurrentUser.is_approved === true
@@ -1545,7 +1817,7 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
       </Dialog>
 
       <div className="sticky bottom-0 z-40 shrink-0 border-t border-white/10 bg-[#040708]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl">
-        <nav className={`mx-auto grid w-full ${showChats || showCrown ? 'max-w-md' : 'max-w-3xl'} grid-cols-4 gap-1 px-2 py-2 sm:px-4`} aria-label="Event navigation">
+        <nav className={`mx-auto grid w-full ${showChats || showCrown ? 'max-w-md' : 'max-w-3xl'} grid-cols-3 gap-1 px-2 py-2 sm:px-4`} aria-label="Event navigation">
           <Button
             variant="ghost"
             aria-current={showChats || showCrown || (!showProfileDialog && !showMe && !showQrAttendees && !showLocations && !showApprovals && !activeSocialFeed) ? 'page' : undefined}
@@ -1574,36 +1846,11 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
 
           <Button
             variant="ghost"
-            aria-current={activeSocialFeed === 'mood' ? 'page' : undefined}
-            className={`flex h-auto min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-0 py-2 transition-colors sm:px-1 ${
-              activeSocialFeed === 'mood'
-                ? 'bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/15'
-                : 'text-white/50 hover:bg-white/5 hover:text-white'
-            }`}
-            onClick={() => {
-              setShowProfileDialog(false)
-              setShowMe(false)
-              setShowCrown(false)
-              setActiveSocialFeed(null)
-              setShowChats(false)
-              setShowQrAttendees(false)
-              setShowApprovals(false)
-              setShowLocations(false)
-              setMoodOwnerId(null)
-              setActiveSocialFeed('mood')
-            }}
-          >
-            <Music2 className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
-            <span className="w-full truncate text-[8px] font-semibold leading-tight tracking-wide sm:text-[9px]">MOODSWING</span>
-          </Button>
-
-          <Button
-            variant="ghost"
             aria-current={activeSocialFeed === 'storefront' ? 'page' : undefined}
-            className={`flex h-auto min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-0 py-2 transition-colors sm:px-1 ${
+            className={`relative flex h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 transition-all sm:h-16 ${
               activeSocialFeed === 'storefront'
-                ? 'bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/15'
-                : 'text-white/50 hover:bg-white/5 hover:text-white'
+                ? 'bg-emerald-400/20 text-emerald-200 shadow-[0_0_20px_rgba(16,185,129,0.16)]'
+                : 'border border-emerald-400/25 bg-emerald-400/10 text-emerald-300 shadow-[0_0_18px_rgba(16,185,129,0.10)] hover:bg-emerald-400/20 hover:text-emerald-200'
             }`}
             onClick={() => {
               setShowProfileDialog(false)
@@ -1618,8 +1865,13 @@ export function ShowFeed({ event, currentUser, session }: ShowFeedProps) {
               setActiveSocialFeed('storefront')
             }}
           >
-            <Store className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
-            <span className="w-full truncate text-[8px] font-semibold leading-tight tracking-wide sm:text-[9px]">STOREFRONT</span>
+            <Store className="h-6 w-6 sm:h-7 sm:w-7" />
+            <span className="w-full truncate text-[10px] font-bold leading-tight tracking-wide sm:text-xs">STOREFRONT</span>
+            {unreadStoreCount > 0 && (
+              <span className="absolute right-2 top-1 grid h-5 min-w-5 place-items-center rounded-full border-2 border-[#040708] bg-red-500 px-1 text-[9px] font-black text-white">
+                {unreadStoreCount > 99 ? '99+' : unreadStoreCount}
+              </span>
+            )}
           </Button>
 
           <Button

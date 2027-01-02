@@ -24,7 +24,7 @@ async function authenticate(request: Request, eventId: string) {
   const adminClient = createAdminClient()
   const { user, error } = await getEventUserForSession(adminClient, eventId, eventUserId, sessionToken)
   if (error) {
-    console.error('Could not verify Candy Rain session:', error)
+    console.error('Could not verify Candy Splash session:', error)
     return { response: noStore({ error: 'Could not verify your event session.' }, 503) }
   }
   if (!user || !user.is_active) {
@@ -51,8 +51,8 @@ export async function GET(request: Request, { params }: RouteProps) {
       .limit(5)
 
     if (rainsError) {
-      console.error('Could not load active Candy Rain:', rainsError)
-      return noStore({ error: 'Could not load Candy Rain.' }, 503)
+      console.error('Could not load active Candy Splash:', rainsError)
+      return noStore({ error: 'Could not load Candy Splash.' }, 503)
     }
 
     const senderIds = [...new Set((rains ?? []).map((rain) => rain.sender_id))]
@@ -64,23 +64,43 @@ export async function GET(request: Request, { params }: RouteProps) {
       : { data: [], error: null }
 
     if (senderError) {
-      console.error('Could not load Candy Rain senders:', senderError)
-      return noStore({ error: 'Could not load Candy Rain.' }, 503)
+      console.error('Could not load Candy Splash senders:', senderError)
+      return noStore({ error: 'Could not load Candy Splash.' }, 503)
     }
 
     const senderById = new Map((senders ?? []).map((sender) => [sender.id, sender]))
+    const { data: standings } = await auth.adminClient
+      .from('event_users')
+      .select('id, candy_level, candy_score')
+      .eq('event_id', eventId)
+      .eq('is_active', true)
+      .eq('is_approved', true)
+      .eq('guest_state', 'approved')
+      .order('candy_score', { ascending: false })
+      .order('created_at', { ascending: true })
+    const ranked = (standings ?? []).map((user, index) => ({ ...user, rank: index + 1 }))
+    const senderIdsSet = new Set((rains ?? []).map((rain) => rain.sender_id))
+    const statsBySender = new Map(
+      [...senderIdsSet].map((senderId) => [
+        senderId,
+        ranked.find((user) => user.id === senderId) ?? null,
+      ]),
+    )
     return noStore({
       rains: (rains ?? []).map((rain) => ({
         id: rain.id,
         sender: senderById.get(rain.sender_id)?.username ?? 'Your Squad',
         senderSelfieUrl: senderById.get(rain.sender_id)?.selfie_url ?? null,
+        senderLevel: statsBySender.get(rain.sender_id)?.candy_level ?? 1,
+        senderPoints: statsBySender.get(rain.sender_id)?.candy_score ?? 0,
+        senderRank: statsBySender.get(rain.sender_id)?.rank ?? null,
         createdAt: rain.created_at,
         expiresAt: rain.expires_at,
       })),
     })
   } catch (error) {
-    console.error('Candy Rain request failed:', error)
-    return noStore({ error: 'Could not load Candy Rain.' }, 500)
+    console.error('Candy Splash request failed:', error)
+    return noStore({ error: 'Could not load Candy Splash.' }, 500)
   }
 }
 
@@ -94,10 +114,10 @@ export async function POST(request: Request, { params }: RouteProps) {
     try {
       body = await request.json() as typeof body
     } catch {
-      return noStore({ error: 'Invalid Candy Rain claim.' }, 400)
+      return noStore({ error: 'Invalid Candy Splash claim.' }, 400)
     }
     if (typeof body.rainId !== 'string' || !UUID_PATTERN.test(body.rainId)) {
-      return noStore({ error: 'This Candy Rain is unavailable.' }, 404)
+      return noStore({ error: 'This Candy Splash is unavailable.' }, 404)
     }
 
     const { error } = await auth.adminClient.rpc('claim_event_candy_rain', {
@@ -109,12 +129,12 @@ export async function POST(request: Request, { params }: RouteProps) {
         return noStore({ error: error.message }, 409)
       }
       console.error('Could not claim Candy Rain:', error)
-      return noStore({ error: 'Could not catch this Candy Rain.' }, 503)
+      return noStore({ error: 'Could not catch this Candy Splash.' }, 503)
     }
 
     return noStore({ claimed: true })
   } catch (error) {
-    console.error('Candy Rain claim failed:', error)
-    return noStore({ error: 'Could not catch this Candy Rain.' }, 500)
+    console.error('Candy Splash claim failed:', error)
+    return noStore({ error: 'Could not catch this Candy Splash.' }, 500)
   }
 }

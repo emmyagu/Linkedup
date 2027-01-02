@@ -1,18 +1,29 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ImagePlus, MessageCircle, Plus, Store, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { ArrowLeft, MessageCircle, Store, Video } from 'lucide-react'
+import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { SelfieCapture } from '@/components/join/selfie-capture'
+import { createClient } from '@/lib/supabase/client'
+import { markChatRead } from '@/lib/utils/notification-badges'
 
-type StoreItem = {
+type StorePost = {
   id: string
-  name: string
-  price: string
-  description: string
-  photoUrl: string
+  durationSeconds: number
   createdAt: string
+  videoUrl: string
+  recordingMode: 'selfie' | 'back'
   owner: { id: string; username: string; selfieUrl: string | null }
+}
+
+type StoreChat = {
+  id: string
+  partner: { id: string; username: string; selfieUrl: string | null } | null
+  lastMessage: string
+  lastMessageAt: string
 }
 
 export function StorefrontFeed({
@@ -34,274 +45,314 @@ export function StorefrontFeed({
   onTalk: (ownerId: string) => Promise<void>
   onClose: () => void
 }) {
-  const [items, setItems] = useState<StoreItem[]>([])
+  const router = useRouter()
+  const [tab, setTab] = useState<'wall' | 'chats'>('wall')
+  const [posts, setPosts] = useState<StorePost[]>([])
+  const [chats, setChats] = useState<StoreChat[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const [isSaving, setIsSaving] = useState(false)
-  const [busyItemId, setBusyItemId] = useState<string | null>(null)
-  const [name, setName] = useState('')
-  const [price, setPrice] = useState('')
-  const [description, setDescription] = useState('')
-  const [photo, setPhoto] = useState<File | null>(null)
+  const [isPublishing, setIsPublishing] = useState(false)
+  const [showCapture, setShowCapture] = useState(false)
+  const [talkingToId, setTalkingToId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const previewUrlRef = useRef<string | null>(null)
 
-  const loadItems = useCallback(async () => {
+  const loadPosts = useCallback(async () => {
     setIsLoading(true)
-    setItems([])
     try {
-      const search = ownerId ? `?ownerId=${encodeURIComponent(ownerId)}` : ''
-      const response = await fetch(`/api/events/${eventId}/store-items${search}`, {
+      const ownerQuery = ownerId ? `&ownerId=${encodeURIComponent(ownerId)}` : ''
+      const response = await fetch(`/api/events/${eventId}/posts?type=storefront${ownerQuery}`, {
         headers: { 'x-event-session-token': sessionToken },
         cache: 'no-store',
       })
-      const payload = await response.json() as { items?: StoreItem[]; error?: string }
-      if (!response.ok || !Array.isArray(payload.items)) {
-        throw new Error(payload.error || 'Could not load STOREFRONT.')
+      const payload = await response.json() as { posts?: StorePost[]; error?: string }
+      if (!response.ok || !Array.isArray(payload.posts)) {
+        throw new Error(payload.error || 'Could not load the Store Wall.')
       }
-      setItems(payload.items)
+      setPosts(payload.posts)
       setError(null)
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Could not load STOREFRONT.')
+      setError(loadError instanceof Error ? loadError.message : 'Could not load the Store Wall.')
     } finally {
       setIsLoading(false)
     }
   }, [eventId, ownerId, sessionToken])
 
+  const loadChats = useCallback(async () => {
+    setIsLoading(true)
+    try {
+      const supabase = createClient()
+      const { data: chatRows, error: chatError } = await supabase
+        .from('chats')
+        .select('id, user1_id, user2_id, created_at')
+        .eq('event_id', eventId)
+        .eq('chat_kind', 'store_chat')
+        .eq('is_active', true)
+        .or(`user1_id.eq.${currentUserId},user2_id.eq.${currentUserId}`)
+        .order('created_at', { ascending: false })
+
+      if (chatError) throw chatError
+
+      const rows = chatRows ?? []
+      const partnerIds = rows.map((chat) =>
+        chat.user1_id === currentUserId ? chat.user2_id : chat.user1_id,
+      )
+      const { data: partners } = partnerIds.length
+        ? await supabase
+          .from('event_users')
+          .select('id, username, selfie_url')
+          .eq('event_id', eventId)
+          .in('id', partnerIds)
+        : { data: [] }
+
+      const partnerById = new Map((partners ?? []).map((partner) => [partner.id, partner]))
+      const detailed = await Promise.all(rows.map(async (chat) => {
+        const partnerId = chat.user1_id === currentUserId ? chat.user2_id : chat.user1_id
+        const partner = partnerById.get(partnerId)
+        const { data: message } = await supabase
+          .from('messages')
+          .select('content, created_at, message_type')
+          .eq('chat_id', chat.id)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        return {
+          id: chat.id,
+          partner: partner ? {
+            id: partner.id,
+            username: partner.username,
+            selfieUrl: partner.selfie_url,
+          } : null,
+          lastMessage: message
+            ? message.message_type === 'video'
+              ? 'Video message'
+              : message.message_type === 'audio'
+                ? 'Voice message'
+                : message.content
+            : 'No messages yet',
+          lastMessageAt: message?.created_at || chat.created_at,
+        } as StoreChat
+      }))
+      setChats(detailed)
+      setError(null)
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Could not load STORECHAT.')
+    } finally {
+      setIsLoading(false)
+    }
+  }, [currentUserId, eventId])
+
   useEffect(() => {
-    void loadItems()
-  }, [loadItems])
+    if (tab === 'wall') void loadPosts()
+    else void loadChats()
+  }, [loadChats, loadPosts, tab])
 
-  useEffect(() => () => {
-    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
-  }, [])
-
-  function choosePhoto(file: File | null) {
-    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
-    previewUrlRef.current = file ? URL.createObjectURL(file) : null
-    setPhoto(file)
-  }
-
-  async function addItem(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!photo || isSaving) return
-
-    setIsSaving(true)
+  async function publishPost(blob: Blob | null, recordingMode: 'selfie' | 'back', durationSeconds: number) {
+    if (!blob) {
+      setError('A live STOREFRONT recording is required.')
+      return
+    }
+    setIsPublishing(true)
     setError(null)
     try {
       const formData = new FormData()
-      formData.set('photo', photo)
-      formData.set('name', name.trim())
-      formData.set('price', price.trim())
-      formData.set('description', description.trim())
-      const response = await fetch(`/api/events/${eventId}/store-items`, {
+      formData.set('file', blob, 'storefront.webm')
+      formData.set('postType', 'storefront')
+      formData.set('recordingMode', recordingMode)
+      formData.set('durationSeconds', String(durationSeconds))
+      const response = await fetch(`/api/events/${eventId}/posts`, {
         method: 'POST',
         headers: { 'x-event-session-token': sessionToken },
         body: formData,
       })
       const payload = await response.json() as { error?: string }
-      if (!response.ok) throw new Error(payload.error || 'Could not add this item.')
-
-      setName('')
-      setPrice('')
-      setDescription('')
-      choosePhoto(null)
-      await loadItems()
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Could not add this item.')
+      if (!response.ok) throw new Error(payload.error || 'Could not publish your STOREFRONT video.')
+      setShowCapture(false)
+      await loadPosts()
+    } catch (publishError) {
+      setError(publishError instanceof Error ? publishError.message : 'Could not publish your STOREFRONT video.')
     } finally {
-      setIsSaving(false)
+      setIsPublishing(false)
     }
   }
 
-  async function removeItem(itemId: string) {
-    setBusyItemId(itemId)
+  async function openChat(ownerId: string) {
+    setTalkingToId(ownerId)
     setError(null)
     try {
-      const response = await fetch(`/api/events/${eventId}/store-items`, {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-event-session-token': sessionToken,
-        },
-        body: JSON.stringify({ itemId }),
-      })
-      const payload = await response.json() as { error?: string }
-      if (!response.ok) throw new Error(payload.error || 'Could not remove this item.')
-      setItems((current) => current.filter((item) => item.id !== itemId))
-    } catch (removeError) {
-      setError(removeError instanceof Error ? removeError.message : 'Could not remove this item.')
+      await onTalk(ownerId)
+    } catch (chatError) {
+      setError(chatError instanceof Error ? chatError.message : 'Could not open STORECHAT.')
     } finally {
-      setBusyItemId(null)
+      setTalkingToId(null)
     }
   }
 
-  async function openSeller(owner: StoreItem['owner']) {
-    if (owner.id === currentUserId) return
-    setBusyItemId(owner.id)
-    setError(null)
-    try {
-      await onTalk(owner.id)
-    } catch (talkError) {
-      setError(talkError instanceof Error ? talkError.message : 'Could not open a chat with this seller.')
-    } finally {
-      setBusyItemId(null)
-    }
+  if (showCapture) {
+    return (
+      <SelfieCapture
+        variant="peep"
+        purpose="storefront"
+        recordOnCameraChoice
+        onCapture={publishPost}
+        onBack={() => setShowCapture(false)}
+        isLoading={isPublishing}
+        error={error}
+      />
+    )
   }
-
-  const heading = ownerId === currentUserId ? 'MY STORE' : 'STOREFRONT'
-  const ownedItemCount = items.filter((item) => item.owner.id === currentUserId).length
 
   return (
-    <section className="flex-1 overflow-y-auto px-3 py-4 sm:px-5 sm:py-6">
-      <header className="mx-auto mb-5 flex w-full max-w-5xl items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-emerald-400/20 bg-emerald-400/10">
-            <Store className="h-5 w-5 text-emerald-300" />
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <header className="mx-auto flex w-full max-w-md items-center justify-between gap-3 px-3 py-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-emerald-400/20 bg-emerald-400/10 text-emerald-300">
+            <Store className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <h2 className="font-bold tracking-wide">{heading}</h2>
-            <p className="text-xs text-white/55">Tap to chat with this seller directly. Negotiate in-chat</p>
+            <h2 className="text-sm font-bold tracking-wide text-white">STOREFRONT</h2>
+            {ownerId && <p className="truncate text-[10px] text-white/45">{ownerName || 'Personal store'}</p>}
           </div>
         </div>
-        <Button type="button" variant="ghost" size="icon" aria-label="Close STOREFRONT" onClick={onClose}>
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
+        <div className="flex items-center gap-2">
+          {canManage && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setShowCapture(true)}
+              className="h-9 rounded-full bg-emerald-400 px-3 text-xs font-bold text-[#03100a] hover:bg-emerald-300"
+            >
+              <Video className="mr-1.5 h-4 w-4" />
+              Record
+            </Button>
+          )}
+          <Button type="button" variant="ghost" size="icon" aria-label="Close STOREFRONT" onClick={onClose}>
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+        </div>
       </header>
 
-      {canManage && (
-        <form
-          onSubmit={(event) => void addItem(event)}
-          className="mx-auto mb-5 w-full max-w-5xl space-y-3 rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.04] p-4 sm:p-5"
+      <div className="mx-auto grid w-full max-w-md grid-cols-2 px-3 pb-3 sm:px-4">
+        <button
+          type="button"
+          onClick={() => setTab('wall')}
+          className={`h-9 rounded-l-xl border text-[11px] font-bold tracking-wide ${
+            tab === 'wall'
+              ? 'border-emerald-400/30 bg-emerald-400/15 text-emerald-200'
+              : 'border-white/10 bg-white/[0.03] text-white/45'
+          }`}
         >
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="font-semibold">Add a STORE item</h3>
-              <p className="mt-1 text-xs text-white/50">{ownedItemCount} of 3 items</p>
-            </div>
-            <Plus className="h-5 w-5 text-emerald-300" />
-          </div>
-          {ownedItemCount < 3 && (
-            <>
-              <label className="flex min-h-28 cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-dashed border-white/20 bg-black/20 text-sm text-white/55 hover:border-emerald-300/50">
-                {previewUrlRef.current ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={previewUrlRef.current} alt="STORE item preview" className="h-40 w-full object-cover" />
-                ) : (
-                  <span className="flex flex-col items-center gap-2 p-4">
-                    <ImagePlus className="h-6 w-6 text-emerald-300" />
-                    Add item photo
-                  </span>
-                )}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="sr-only"
-                  onChange={(event) => choosePhoto(event.target.files?.[0] ?? null)}
-                />
-              </label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <input
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  maxLength={80}
-                  required
-                  placeholder="Item name"
-                  aria-label="Item name"
-                  className="h-10 rounded-xl border border-white/10 bg-black/25 px-3 text-sm text-white outline-none placeholder:text-white/35 focus:border-emerald-300/50"
-                />
-                <input
-                  value={price}
-                  onChange={(event) => setPrice(event.target.value)}
-                  maxLength={30}
-                  required
-                  placeholder="Price (e.g. ₦5,000)"
-                  aria-label="Item price"
-                  className="h-10 rounded-xl border border-white/10 bg-black/25 px-3 text-sm text-white outline-none placeholder:text-white/35 focus:border-emerald-300/50"
-                />
-              </div>
-              <textarea
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                maxLength={500}
-                required
-                rows={3}
-                placeholder="Description"
-                aria-label="Item description"
-                className="w-full resize-y rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-sm text-white outline-none placeholder:text-white/35 focus:border-emerald-300/50"
-              />
-              <Button type="submit" disabled={isSaving || !photo} className="w-full rounded-xl sm:w-auto">
-                {isSaving ? <Spinner className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />}
-                Add item
-              </Button>
-            </>
-          )}
-          {ownedItemCount >= 3 && (
-            <p className="text-sm text-white/55">Your STORE is full. Remove an item to add another.</p>
-          )}
-        </form>
+          STORE WALL
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('chats')}
+          className={`h-9 rounded-r-xl border border-l-0 text-[11px] font-bold tracking-wide ${
+            tab === 'chats'
+              ? 'border-emerald-400/30 bg-emerald-400/15 text-emerald-200'
+              : 'border-white/10 bg-white/[0.03] text-white/45'
+          }`}
+        >
+          STORECHAT
+        </button>
+      </div>
+
+      {error && (
+        <p className="mx-3 mb-3 rounded-xl border border-red-400/20 bg-red-400/[0.06] p-3 text-xs text-red-300" role="alert">
+          {error}
+        </p>
       )}
 
-      {error && <p className="mx-auto mb-4 w-full max-w-5xl rounded-xl border border-red-400/20 bg-red-400/[0.06] p-3 text-sm text-red-300" role="alert">{error}</p>}
-
       {isLoading ? (
-        <div className="flex justify-center py-16"><Spinner className="h-8 w-8" /></div>
-      ) : items.length ? (
-        <div className="mx-auto grid w-full max-w-5xl gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((item) => (
-            <article key={item.id} className="overflow-hidden rounded-2xl border border-white/10 bg-[#111518] shadow-lg">
+        <div className="flex flex-1 items-center justify-center"><Spinner className="h-8 w-8 text-emerald-300" /></div>
+      ) : tab === 'wall' ? (
+        posts.length ? (
+          <div className="scrollbar-hidden flex-1 overflow-y-auto px-3 pb-4 sm:px-4">
+            <div className="mx-auto w-full max-w-md space-y-3">
+              {posts.map((post) => (
+                <article key={post.id} className="overflow-hidden rounded-2xl border border-white/10 bg-[#111518]">
+                  <div className="relative aspect-[4/5] max-h-[65dvh] w-full overflow-hidden bg-black">
+                    <video
+                      src={post.videoUrl}
+                      muted
+                      loop
+                      playsInline
+                      autoPlay
+                      controls
+                      preload="metadata"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <div className="p-3">
+                    <div className="mb-3 flex items-center gap-2">
+                      <Avatar className="h-9 w-9 border border-white/10">
+                        <AvatarImage src={post.owner.selfieUrl || undefined} alt="" />
+                        <AvatarFallback className="bg-[#25252d] text-xs text-white/80">
+                          {post.owner.username.slice(0, 2).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-white">{post.owner.username}</p>
+                        <p className="text-[10px] text-white/45">{post.durationSeconds}s · {post.recordingMode === 'back' ? 'Back camera' : 'Front camera'}</p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      onClick={() => void openChat(post.owner.id)}
+                      disabled={post.owner.id === currentUserId || talkingToId !== null}
+                      className="h-10 w-full rounded-full bg-emerald-400 text-sm font-black text-[#03100a] hover:bg-emerald-300"
+                    >
+                      <MessageCircle className="mr-2 h-4 w-4" />
+                      {talkingToId === post.owner.id ? 'Opening...' : post.owner.id === currentUserId ? 'Your video' : 'CHAT UP'}
+                    </Button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-5 text-center">
+            <Video className="mb-3 h-10 w-10 text-emerald-300/60" />
+            <p className="font-semibold text-white/80">No Store Wall videos yet</p>
+            {canManage && (
+              <Button type="button" onClick={() => setShowCapture(true)} className="mt-4 rounded-full bg-emerald-400 text-[#03100a]">
+                <Video className="mr-2 h-4 w-4" />
+                Record your first video
+              </Button>
+            )}
+          </div>
+        )
+      ) : (
+        <div className="scrollbar-hidden flex-1 overflow-y-auto px-3 pb-4 sm:px-4">
+          <div className="mx-auto w-full max-w-md space-y-2">
+            {chats.length === 0 ? (
+              <div className="flex flex-col items-center py-12 text-center">
+                <MessageCircle className="mb-3 h-8 w-8 text-white/25" />
+                <p className="text-sm font-semibold text-white/75">No store chats yet</p>
+                <p className="mt-1 text-xs text-white/40">Chats started from Store Wall appear here.</p>
+              </div>
+            ) : chats.map((chat) => (
               <button
                 type="button"
-                onClick={() => void openSeller(item.owner)}
-                disabled={item.owner.id === currentUserId || busyItemId === item.owner.id}
-                className="block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400 disabled:cursor-default"
-                aria-label={item.owner.id === currentUserId ? `${item.name}, your item` : `Chat with ${item.owner.username} about ${item.name}`}
+                key={chat.id}
+                onClick={() => {
+                  markChatRead(eventId, currentUserId, chat.id, 'store')
+                  router.push(`/show/${eventId}/chat/${chat.id}`)
+                }}
+                className="flex w-full items-center gap-3 rounded-xl border border-white/[0.07] bg-[#14141b] px-3 py-3 text-left hover:border-emerald-400/25"
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={item.photoUrl} alt={item.name} className="aspect-[4/3] w-full bg-black/30 object-cover" />
-                <div className="space-y-2 p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <h3 className="min-w-0 break-words font-semibold text-white">{item.name}</h3>
-                    <span className="shrink-0 rounded-full bg-emerald-400/10 px-2.5 py-1 text-sm font-bold text-emerald-200">{item.price}</span>
-                  </div>
-                  <p className="min-h-10 whitespace-pre-wrap break-words text-sm text-white/55">{item.description}</p>
-                  <div className="flex items-center gap-2 border-t border-white/5 pt-3">
-                    <span className="text-xs text-white/45">By {item.owner.username}</span>
-                    <span className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-emerald-200">
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      {item.owner.id === currentUserId ? 'Your item' : 'Chat with seller'}
-                    </span>
-                  </div>
+                <Avatar className="h-10 w-10 border border-white/10">
+                  <AvatarImage src={chat.partner?.selfieUrl || undefined} alt="" />
+                  <AvatarFallback className="bg-[#25252d] text-xs text-white/80">
+                    {chat.partner?.username.slice(0, 2).toUpperCase() || 'ST'}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-white">{chat.partner?.username || 'Store member'}</p>
+                  <p className="mt-1 truncate text-[10px] text-white/45">{chat.lastMessage}</p>
                 </div>
+                <MessageCircle className="h-4 w-4 shrink-0 text-emerald-300" />
               </button>
-              {canManage && item.owner.id === currentUserId && (
-                <div className="px-4 pb-4">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busyItemId === item.id}
-                    onClick={() => void removeItem(item.id)}
-                    className="w-full border-white/10 text-white/70"
-                  >
-                    <Trash2 className="mr-2 h-3.5 w-3.5" />
-                    {busyItemId === item.id ? 'Removing…' : 'Remove item'}
-                  </Button>
-                </div>
-              )}
-            </article>
-          ))}
-        </div>
-      ) : (
-        <div className="mx-auto flex w-full max-w-lg flex-col items-center rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-4 py-12 text-center">
-          <Store className="mb-3 h-9 w-9 text-emerald-300/70" />
-          <p className="font-medium text-white/75">
-            {ownerId
-              ? `${ownerName ? ownerName : 'This user'} has no items in their STORE yet`
-              : 'No STORE items yet'}
-          </p>
-          <p className="mt-1 text-xs text-white/45">
-            {ownerId ? 'This person’s STORE items will appear here when they add them.' : 'New items added during the event will appear here.'}
-          </p>
+            ))}
+          </div>
         </div>
       )}
     </section>
